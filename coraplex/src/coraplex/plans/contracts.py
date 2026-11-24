@@ -22,6 +22,9 @@ from krrood.patterns.classproperty import classproperty
 class Fact(Predicate, ABC):
     """
     A statement about the world that the contract of an action can name.
+
+    Two facts of the same type with equal fields are the same statement, so every
+    concrete fact is declared with ``@dataclass(kw_only=True, unsafe_hash=True)``.
     """
 
     def is_true(self, *, context: StatechartContext) -> bool:

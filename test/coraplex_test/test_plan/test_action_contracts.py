@@ -5,9 +5,11 @@ the facts it changes, checked while candidates are tried.
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
-from coraplex.plans.contracts import ContractChecking
+from coraplex.plans.contracts import ContractChecking, Fact
 from coraplex.plans.failures import EffectNotAchieved, PreconditionNotMet
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpAction
@@ -18,6 +20,7 @@ from coraplex.robot_plans.holding import ContactOnEveryFinger, Holding
 from cramph.composites import Sequence
 from cramph.node import StatechartNode
 from krrood.entity_query_language.factories import a, variable_from
+from krrood.utils import recursive_subclasses
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
@@ -87,6 +90,53 @@ def in_front_of_the_counter(*, robot, world, action: StatechartNode) -> Sequence
             action,
         ]
     )
+
+
+# %% facts compared by what they state
+
+
+def test_two_facts_stating_the_same_are_equal(pr2_apartment_context):
+    """
+    Each contract builds its facts anew, so two facts about the same end effector and
+    body have to count as one statement.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    end_effector = robot.right_arm.end_effector
+
+    first = Holding(end_effector=end_effector, body=milk.root)
+    second = Holding(end_effector=end_effector, body=milk.root)
+
+    assert first == second
+    assert {first} == {second}
+
+
+def test_facts_about_another_end_effector_or_body_differ(pr2_apartment_context):
+    """
+    Changing any argument of a fact makes it another statement.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    right = robot.right_arm.end_effector
+    holding = Holding(end_effector=right, body=milk.root)
+
+    assert holding != Holding(end_effector=robot.left_arm.end_effector, body=milk.root)
+    assert holding != Holding(end_effector=right, body=world.root)
+
+
+def test_every_fact_compares_by_what_it_states():
+    """
+    A fact class that does not declare its own equality and hash would compare by
+    identity, so two contracts naming the same statement would not meet.
+    """
+    comparing_by_identity = [
+        fact_type.__name__
+        for fact_type in recursive_subclasses(Fact)
+        if not inspect.isabstract(fact_type)
+        and not {"__eq__", "__hash__"} <= vars(fact_type).keys()
+    ]
+
+    assert comparing_by_identity == []
 
 
 # %% contact on every finger

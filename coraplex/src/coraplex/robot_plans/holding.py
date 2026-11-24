@@ -23,7 +23,7 @@ from semantic_digital_twin.world_description.world_entity import Body
 # %% the fact
 
 
-@dataclass(kw_only=True, eq=False)
+@dataclass(kw_only=True, unsafe_hash=True)
 class Holding(Fact, Triple[EndEffector, Body]):
     """
     Whether an end effector holds a body, so the body moves with it.
