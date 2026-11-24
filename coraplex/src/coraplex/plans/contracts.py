@@ -6,7 +6,7 @@ facts it changes.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from coraplex.plans.failures import EffectNotAchieved, PreconditionNotMet
 from coraplex.robot_plans.actions.base import Action
@@ -53,13 +53,6 @@ class Effect(ABC):
         """
         :return: Whether :attr:`fact` is true once the action succeeded.
         """
-
-    def is_achieved(self, *, context: StatechartContext) -> bool:
-        """
-        :param context: The context of the statechart the action succeeded in.
-        :return: Whether :attr:`fact` is as the effect says, as `context` judges it.
-        """
-        return self.fact.is_true(context=context) == self.is_true_afterwards
 
 
 @dataclass(kw_only=True)
@@ -141,6 +134,79 @@ class HasContract(Action, ABC):
             checking.raise_unless_effects_hold(action=self)
 
 
+# %% the history of facts
+
+
+@dataclass(kw_only=True)
+class TruthChange:
+    """
+    A moment a fact was seen with another truth value than the one seen before.
+    """
+
+    is_true: bool
+    """
+    Whether the fact became true rather than false.
+    """
+
+    tick: int
+    """
+    The tick of the statechart the new truth value was seen at.
+    """
+
+    cause: Action | None
+    """
+    The action whose effect the change was, ``None`` where no action explains it, as
+    when a fact is first checked or an object slips out of a gripper.
+    """
+
+
+@dataclass(kw_only=True)
+class FactTimeline:
+    """
+    How the truth of one statement changed while a statechart ran.
+    """
+
+    fact: Fact
+    """
+    The instance of the statement that every contract naming it is checked through.
+    """
+
+    changes: list[TruthChange] = field(default_factory=list)
+    """
+    The changes, oldest first.
+    """
+
+    def record(self, *, change: TruthChange) -> None:
+        """
+        Appends `change`, unless :attr:`fact` was last seen with the same truth value.
+        """
+        if self.changes and self.changes[-1].is_true == change.is_true:
+            return
+        self.changes.append(change)
+
+
+@dataclass(kw_only=True)
+class FactHistory:
+    """
+    The statements the contracts in a statechart named, each kept once, with how their
+    truth changed.
+    """
+
+    timelines: dict[Fact, FactTimeline] = field(default_factory=dict)
+    """
+    The timeline of each statement, under the statement.
+    """
+
+    def track(self, *, fact: Fact) -> FactTimeline:
+        """
+        :return: The timeline of the statement `fact` makes, begun with `fact` as its
+            instance if no contract named that statement before.
+        """
+        if fact not in self.timelines:
+            self.timelines[fact] = FactTimeline(fact=fact)
+        return self.timelines[fact]
+
+
 # %% checking contracts while a plan runs
 
 
@@ -148,16 +214,23 @@ class HasContract(Action, ABC):
 class ContractChecking(ContextExtension):
     """
     Checks the contract of every action in a statechart that has one, when the action
-    starts and when it succeeds.
+    starts and when it succeeds, and records what it sees in :attr:`history`.
+    """
+
+    history: FactHistory = field(default_factory=FactHistory)
+    """
+    The statements checked so far and how their truth changed.
     """
 
     def raise_unless_preconditions_hold(self, *, action: HasContract) -> None:
         """
         :param action: The action that is starting.
-        :raises PreconditionNotMet: If one of its preconditions does not hold.
+        :raises PreconditionNotMet: If one of its preconditions is not true.
         """
         for fact in [*action.world_preconditions, *action.robot_preconditions]:
-            if not fact.is_true(context=action.context):
+            if not self._record_truth(
+                fact=fact, action=action, expected_truth=True, cause=None
+            ):
                 raise PreconditionNotMet(action=action, fact=fact)
 
     def raise_unless_effects_hold(self, *, action: HasContract) -> None:
@@ -166,5 +239,36 @@ class ContractChecking(ContextExtension):
         :raises EffectNotAchieved: If one of its effects was not achieved.
         """
         for effect in action.effects:
-            if not effect.is_achieved(context=action.context):
+            if not self._record_truth(
+                fact=effect.fact,
+                action=action,
+                expected_truth=effect.is_true_afterwards,
+                cause=action,
+            ):
                 raise EffectNotAchieved(action=action, effect=effect)
+
+    def _record_truth(
+        self,
+        *,
+        fact: Fact,
+        action: HasContract,
+        expected_truth: bool,
+        cause: HasContract | None,
+    ) -> bool:
+        """
+        Judges the shared instance of `fact` in the context of `action`, and records its
+        truth with `cause` if it is as expected, otherwise with no cause.
+
+        :return: Whether `fact` has `expected_truth`.
+        """
+        timeline = self.history.track(fact=fact)
+        is_true = timeline.fact.is_true(context=action.context)
+        is_as_expected = is_true == expected_truth
+        timeline.record(
+            change=TruthChange(
+                is_true=is_true,
+                tick=action.context.tick_count,
+                cause=cause if is_as_expected else None,
+            )
+        )
+        return is_as_expected

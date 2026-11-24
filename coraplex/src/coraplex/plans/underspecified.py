@@ -463,21 +463,20 @@ class ActionTrial:
         :param world: The copy a candidate is tried in.
         :return: An executor running a candidate in `world`, configured like
             :attr:`executor`, the robot and everything else its context extensions refer
-            to rebound to `world`, checking the contracts of the candidate's actions,
-            adapting the candidate with :attr:`plan_adaptations`, and showing `world` in
-            RViz while it is debugging.
+            to rebound to `world`, checking the contracts of the candidate's actions with
+            a history of its own, adapting the candidate with :attr:`plan_adaptations`,
+            and showing `world` in RViz while it is debugging.
         """
-        context = StatechartContext.with_extensions(
-            world=world,
-            extensions=[
-                world.rebind_world_entities(extension)
-                for extension in self.executor.supplied_context_extensions
-            ],
-        )
-        # A trial inside a trial already checks contracts.
-        context.ensure_extension(extension=ContractChecking())
+        # Copying a history would copy the facts and actions it names.
+        extensions = [
+            world.rebind_world_entities(extension)
+            for extension in self.executor.supplied_context_extensions
+            if not isinstance(extension, ContractChecking)
+        ]
         return self.trial_executor_type(
-            context=context,
+            context=StatechartContext.with_extensions(
+                world=world, extensions=[*extensions, ContractChecking()]
+            ),
             robot_adaptations=self.executor.robot_adaptations,
             plan_adaptations=self.plan_adaptations,
             collision_avoidance=self.executor.collision_avoidance,

@@ -9,7 +9,13 @@ import inspect
 
 import pytest
 
-from coraplex.plans.contracts import ContractChecking, Fact
+from coraplex.plans.contracts import (
+    ContractChecking,
+    Fact,
+    FactHistory,
+    FactTimeline,
+    TruthChange,
+)
 from coraplex.plans.failures import EffectNotAchieved, PreconditionNotMet
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpAction
@@ -89,6 +95,20 @@ def in_front_of_the_counter(*, robot, world, action: StatechartNode) -> Sequence
             ),
             action,
         ]
+    )
+
+
+def picking_up_then(
+    *, robot, world, grasp: GraspCandidate, then: StatechartNode
+) -> Sequence:
+    """
+    :return: A plan picking up the object of `grasp` with the right arm of `robot` in
+        front of the counter, and then running `then`.
+    """
+    return in_front_of_the_counter(
+        robot=robot,
+        world=world,
+        action=Sequence(nodes=[PickUpAction(grasp=grasp, arm=robot.right_arm), then]),
     )
 
 
@@ -248,17 +268,12 @@ def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
     world, robot, extensions = pr2_apartment_context
     milk, grasp = milk_and_its_grasp(world=world)
     arm = robot.right_arm
-    where_it_stood = milk.root.global_pose
-    plan = in_front_of_the_counter(
+    plan = picking_up_then(
         robot=robot,
         world=world,
-        action=Sequence(
-            nodes=[
-                PickUpAction(grasp=grasp, arm=arm),
-                PlaceAction(
-                    arm=arm, object_designator=milk, target_location=where_it_stood
-                ),
-            ]
+        grasp=grasp,
+        then=PlaceAction(
+            arm=arm, object_designator=milk, target_location=milk.root.global_pose
         ),
     )
 
@@ -267,6 +282,102 @@ def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
     assert not ContactOnEveryFinger().is_holding(
         fact=Holding(end_effector=arm.end_effector, body=milk.root)
     )
+
+
+# %% the history of facts
+
+
+def test_contracts_naming_the_same_statement_share_one_fact(pr2_apartment_context):
+    """
+    The first instance a contract names stands for the statement from then on.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    end_effector = robot.right_arm.end_effector
+    history = FactHistory()
+    first = Holding(end_effector=end_effector, body=milk.root)
+
+    timeline = history.track(fact=first)
+
+    assert history.track(fact=Holding(end_effector=end_effector, body=milk.root)) is (
+        timeline
+    )
+    assert timeline.fact is first
+
+
+def test_a_fact_seen_with_the_same_truth_again_does_not_change(pr2_apartment_context):
+    """
+    Only a different truth value than the last one seen is a change.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    timeline = FactTimeline(
+        fact=Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+    )
+    became_true = TruthChange(is_true=True, tick=1, cause=None)
+    became_false = TruthChange(is_true=False, tick=3, cause=None)
+
+    timeline.record(change=became_true)
+    timeline.record(change=TruthChange(is_true=True, tick=2, cause=None))
+    timeline.record(change=became_false)
+
+    assert timeline.changes == [became_true, became_false]
+
+
+def test_the_history_names_the_actions_that_took_and_released_the_hold(
+    pr2_apartment_context,
+):
+    """
+    The grasp inside the pick up makes the milk held, and the place ends it later.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    arm = robot.right_arm
+    checking = ContractChecking()
+    plan = picking_up_then(
+        robot=robot,
+        world=world,
+        grasp=grasp,
+        then=PlaceAction(
+            arm=arm, object_designator=milk, target_location=milk.root.global_pose
+        ),
+    )
+
+    run_plan(plan, [*extensions, checking])
+
+    [grasping] = [node for node in plan.descendants if isinstance(node, GraspingAction)]
+    [place] = [node for node in plan.descendants if isinstance(node, PlaceAction)]
+    changes = checking.history.track(
+        fact=Holding(end_effector=arm.end_effector, body=milk.root)
+    ).changes
+    assert [(change.is_true, change.cause) for change in changes] == [
+        (True, grasping),
+        (False, place),
+    ]
+    assert changes[0].tick < changes[1].tick
+
+
+def test_a_trial_keeps_a_history_of_its_own(pr2_apartment_context):
+    """
+    The place is grounded after the pick up, whose change the history of the plan
+    already names, while a trial runs in a copy of the world.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    checking = ContractChecking()
+    place = a(PlaceAction)(
+        arm=robot.right_arm,
+        object_designator=milk,
+        target_location=variable_from([milk.root.global_pose]),
+    )
+    plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
+
+    run_plan(plan, [*extensions, checking])
+
+    changes = checking.history.track(
+        fact=Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+    ).changes
+    assert [type(change.cause) for change in changes] == [GraspingAction, PlaceAction]
 
 
 # %% grounding against the contracts
