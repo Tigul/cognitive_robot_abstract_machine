@@ -16,6 +16,8 @@ from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.world_description.world_entity import Body
 
 if TYPE_CHECKING:
+    from coraplex.plans.contracts import Effect, Fact
+    from coraplex.robot_plans.actions.base import Action
     from cramph.node import StatechartNode
 
 
@@ -260,3 +262,65 @@ class EndEffectorDidNotReachTarget(PlanFailure):
 
     def suggest_correction(self) -> str:
         return ""
+
+
+# %% contracts that do not hold
+
+
+@dataclass(kw_only=True)
+class PreconditionNotMet(PlanFailure):
+    """
+    Raised when an action starts while a fact its contract requires does not hold.
+    """
+
+    action: Action
+    """
+    The action that started.
+    """
+
+    fact: Fact
+    """
+    The precondition that does not hold.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.action.name} started although its precondition "
+            f"{type(self.fact).__name__} does not hold."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Bring the fact about before the action starts, or choose another action "
+            "for this situation."
+        )
+
+
+@dataclass(kw_only=True)
+class EffectNotAchieved(PlanFailure):
+    """
+    Raised when an action succeeded without changing a fact the way its contract says.
+    """
+
+    action: Action
+    """
+    The action that succeeded.
+    """
+
+    effect: Effect
+    """
+    The effect that was not achieved.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.action.name} succeeded, but {type(self.effect.fact).__name__} is "
+            f"not {self.effect.is_true_afterwards} afterwards, as its effect "
+            f"{type(self.effect).__name__} says."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check the parameters the action was given, such as a grasp that does not "
+            "close on the object."
+        )

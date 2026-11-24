@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from cramph.node import StatechartNode
+from coraplex.plans.contracts import BecomesFalse, Effect, Fact, HasContract
 from coraplex.robot_plans.actions.base import SequentialAction
+from coraplex.robot_plans.holding import Holding
 from cramph.composites import Parallel
 from coraplex.robot_plans.mixins import (
     GraspPoseSequence,
@@ -32,6 +34,7 @@ from krrood_spatial_math.spatial_types import Pose
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class PlaceAction(
+    HasContract,
     MovesToolCenterPoint,
     OperatesGripper,
     ReattachesBranches,
@@ -147,6 +150,28 @@ class PlaceAction(
     @property
     def variable_poses(self) -> list[Pose]:
         return self._tool_goals.poses
+
+    @property
+    def _holding_the_object(self) -> Holding:
+        """
+        :return: The fact that :attr:`arm` holds :attr:`object_designator`, which has to
+            be true before the place starts and becomes false by its end.
+        """
+        return Holding(
+            end_effector=self.arm.end_effector, body=self.object_designator.root
+        )
+
+    @property
+    def world_preconditions(self) -> list[Fact]:
+        return []
+
+    @property
+    def robot_preconditions(self) -> list[Fact]:
+        return [self._holding_the_object]
+
+    @property
+    def effects(self) -> list[Effect]:
+        return [BecomesFalse(fact=self._holding_the_object)]
 
     def on_start(self) -> None:
         """

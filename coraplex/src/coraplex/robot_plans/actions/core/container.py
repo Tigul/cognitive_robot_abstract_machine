@@ -17,9 +17,10 @@ from krrood.entity_query_language.query.match import Match
 from coraplex.querying.grasp_closeness import GraspsByCloseness
 from coraplex.robot_plans.actions.base import SequentialAction
 from cramph.node import StatechartNode
-from coraplex.robot_plans.actions.core.pick_up import GraspingAction, HasGraspChoice
+from coraplex.robot_plans.actions.core.pick_up import GraspingAction
 from coraplex.robot_plans.mixins import (
     HasApproachesGraspPoses,
+    HasGraspChoice,
     MovesToolCenterPoint,
     OperatesGripper,
 )

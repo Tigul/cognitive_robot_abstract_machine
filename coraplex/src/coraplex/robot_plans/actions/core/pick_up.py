@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from coraplex.robot_plans.actions.base import ParallelAction, SequentialAction
+from coraplex.robot_plans.contracts import TakesHold
 from cramph.composites import Parallel
 from cramph.node import StatechartNode
 from coraplex.robot_plans.mixins import (
@@ -32,29 +33,6 @@ from krrood_spatial_math.spatial_types import RotationMatrix
 from krrood_spatial_math.spatial_types import Pose
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(kw_only=True, eq=False)
-class HasGraspChoice:
-    """
-    Adds to an action the grasp it takes hold by.
-
-    Shared by every action that closes a gripper on something. The grasp names the
-    object it is on, so that is not asked for separately.
-    """
-
-    grasp: GraspCandidate
-    """
-    The grasp to take hold by.
-
-    One of the object's own
-    :meth:`~semantic_digital_twin.semantic_annotations.mixins.HasGraspCandidates.grasp_candidates`.
-    """
-
-    arm: Arm
-    """
-    The arm that should be used.
-    """
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -131,10 +109,10 @@ class ReachAction(
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class PickUpAction(
+    TakesHold,
     MovesToolCenterPoint,
     ReattachesBranches,
     SequentialAction,
-    HasGraspChoice,
     HasApproachesGraspPoses,
     PickUpTuningParameters,
     HasGraspDetectionThreshold,
@@ -223,10 +201,10 @@ class PickUpAction(
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class GraspingAction(
+    TakesHold,
     MovesToolCenterPoint,
     OperatesGripper,
     SequentialAction,
-    HasGraspChoice,
     HasApproachesGraspPoses,
     PickUpTuningParameters,
     HasGraspDetectionThreshold,

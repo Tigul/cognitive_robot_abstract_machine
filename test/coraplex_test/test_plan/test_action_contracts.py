@@ -1,0 +1,241 @@
+"""
+Tests for the contracts of actions: the facts that must hold before an action starts and
+the facts it changes, checked while candidates are tried.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from coraplex.plans.contracts import ContractChecking
+from coraplex.plans.failures import EffectNotAchieved, PreconditionNotMet
+from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpAction
+from coraplex.robot_plans.actions.core.placing import PlaceAction
+from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
+from coraplex.robot_plans.exceptions import HoldingNeedsAContext
+from coraplex.robot_plans.holding import ContactOnEveryFinger, Holding
+from cramph.composites import Sequence
+from cramph.node import StatechartNode
+from krrood.entity_query_language.factories import a, variable_from
+from krrood_spatial_math.spatial_types import Pose
+from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
+
+from ...plan_running import run_plan
+
+# %% grasps of the milk on the counter
+
+
+def moved_grasp(
+    *, grasp: GraspCandidate, along_y: float = 0.0, along_z: float = 0.0
+) -> GraspCandidate:
+    """
+    :param grasp: A grasp expressed in the frame of the object it takes.
+    :param along_y: How far to move the grasp along the y-axis of that frame, in metres.
+    :param along_z: How far to move the grasp along the z-axis of that frame, in metres.
+    :return: `grasp`, moved by those distances.
+    """
+    pose = grasp.grasp_pose
+    moved = Pose(
+        position=pose.position,
+        orientation=pose.orientation,
+        reference_frame=pose.reference_frame,
+    )
+    moved.y = float(pose.y) + along_y
+    moved.z = float(pose.z) + along_z
+    return GraspCandidate(grasp.graspable, moved)
+
+
+def grasp_above_the_milk(*, grasp: GraspCandidate) -> GraspCandidate:
+    """
+    :return: `grasp`, moved up so the gripper closes on the air above the milk.
+    """
+    return moved_grasp(grasp=grasp, along_z=0.25)
+
+
+def grasp_beside_the_milk(*, grasp: GraspCandidate) -> GraspCandidate:
+    """
+    :return: `grasp`, moved along the axis the fingers close along, so only one finger
+        touches the milk.
+    """
+    return moved_grasp(grasp=grasp, along_y=0.06)
+
+
+def milk_and_its_grasp(*, world) -> tuple[Milk, GraspCandidate]:
+    """
+    :return: The milk on the counter, and the grasp it is picked up with elsewhere in
+        the tests.
+    """
+    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    return milk, milk.grasp_candidates()[0]
+
+
+def in_front_of_the_counter(*, robot, world, action: StatechartNode) -> Sequence:
+    """
+    :return: A plan parking the arms of `robot`, driving it in front of the counter the
+        milk stands on, and then running `action`.
+    """
+    return Sequence(
+        nodes=[
+            ParkArmsAction(arms=robot.all_arms),
+            NavigateAction(
+                target_location=Pose.from_xyz_rpy(
+                    1.5, 2.4, 0.0, reference_frame=world.root
+                )
+            ),
+            action,
+        ]
+    )
+
+
+# %% contact on every finger
+
+
+def test_a_grasp_that_closes_on_the_milk_holds_it(pr2_apartment_context):
+    """
+    Closing the gripper around the milk leaves every finger touching it.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    arm = robot.right_arm
+    run_plan(
+        in_front_of_the_counter(
+            robot=robot, world=world, action=GraspingAction(grasp=grasp, arm=arm)
+        ),
+        extensions,
+    )
+
+    holding = Holding(end_effector=arm.end_effector, body=milk.root)
+
+    assert ContactOnEveryFinger().is_holding(fact=holding)
+
+
+@pytest.mark.parametrize(
+    "missing_grasp",
+    [grasp_above_the_milk, grasp_beside_the_milk],
+    ids=["above", "beside"],
+)
+def test_a_grasp_that_closes_beside_the_milk_does_not_hold_it(
+    pr2_apartment_context, missing_grasp
+):
+    """
+    Both grasps succeed without a contract, since nothing checks that the fingers closed
+    on the milk.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    arm = robot.right_arm
+    grasping = GraspingAction(grasp=missing_grasp(grasp=grasp), arm=arm)
+    run_plan(
+        in_front_of_the_counter(robot=robot, world=world, action=grasping), extensions
+    )
+
+    holding = Holding(end_effector=arm.end_effector, body=milk.root)
+
+    assert not ContactOnEveryFinger().is_holding(fact=holding)
+
+
+def test_holding_is_only_decided_in_a_context(pr2_apartment_context):
+    """
+    Which evidence of holding counts depends on the executor, so a fact evaluated
+    without a context refuses to decide.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    holding = Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+
+    with pytest.raises(HoldingNeedsAContext):
+        holding()
+
+
+# %% checking contracts while a plan runs
+
+
+def test_a_grasp_that_misses_does_not_achieve_its_effect(pr2_apartment_context):
+    """
+    A grasp closing on the air above the milk succeeds, but the milk is not held
+    afterwards.
+    """
+    world, robot, extensions = pr2_apartment_context
+    _, grasp = milk_and_its_grasp(world=world)
+    grasping = GraspingAction(
+        grasp=grasp_above_the_milk(grasp=grasp), arm=robot.right_arm
+    )
+
+    with pytest.raises(EffectNotAchieved):
+        run_plan(
+            in_front_of_the_counter(robot=robot, world=world, action=grasping),
+            [*extensions, ContractChecking()],
+        )
+
+
+def test_a_place_needs_the_object_to_be_held(pr2_apartment_context):
+    """
+    A place started with an empty gripper fails before it moves.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    place = PlaceAction(
+        arm=robot.right_arm,
+        object_designator=milk,
+        target_location=milk.root.global_pose,
+    )
+
+    with pytest.raises(PreconditionNotMet):
+        run_plan(
+            in_front_of_the_counter(robot=robot, world=world, action=place),
+            [*extensions, ContractChecking()],
+        )
+
+
+def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
+    pr2_apartment_context,
+):
+    """
+    The pick up leaves the milk held and the place afterwards leaves it no longer held.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    arm = robot.right_arm
+    where_it_stood = milk.root.global_pose
+    plan = in_front_of_the_counter(
+        robot=robot,
+        world=world,
+        action=Sequence(
+            nodes=[
+                PickUpAction(grasp=grasp, arm=arm),
+                PlaceAction(
+                    arm=arm, object_designator=milk, target_location=where_it_stood
+                ),
+            ]
+        ),
+    )
+
+    run_plan(plan, [*extensions, ContractChecking()])
+
+    assert not ContactOnEveryFinger().is_holding(
+        fact=Holding(end_effector=arm.end_effector, body=milk.root)
+    )
+
+
+# %% grounding against the contracts
+
+
+def test_grounding_passes_over_a_grasp_that_would_miss(pr2_apartment_context):
+    """
+    The grasp above the milk is the first candidate and would succeed its trial if the
+    trial did not check that the gripper ends up holding the milk.
+    """
+    world, robot, extensions = pr2_apartment_context
+    _, grasp = milk_and_its_grasp(world=world)
+    above = grasp_above_the_milk(grasp=grasp)
+    statement = a(GraspingAction)(
+        grasp=variable_from([above, grasp]), arm=robot.right_arm
+    )
+    plan = in_front_of_the_counter(robot=robot, world=world, action=statement)
+
+    run_plan(plan, extensions)
+
+    [grasping] = [node for node in plan.descendants if isinstance(node, GraspingAction)]
+    assert grasping.grasp is grasp
