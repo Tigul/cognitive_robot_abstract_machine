@@ -3,7 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from cramph.node import StatechartNode
-from coraplex.plans.contracts import BecomesFalse, Effect, Fact, HasContract
+from coraplex.plans.contracts import (
+    BecomesFalse,
+    Effect,
+    Fact,
+    FactStaysTrue,
+    HasContract,
+)
 from coraplex.robot_plans.actions.base import SequentialAction
 from coraplex.robot_plans.holding import Holding
 from cramph.composites import Parallel
@@ -110,17 +116,22 @@ class PlaceAction(
         )
         pre_grasp, grasp, retreat = self._tool_goals.poses
         # A release runs the grasp backwards: down from above the target, then out
-        # along the way the grasp was approached.
+        # along the way the grasp was approached. The object has to stay in the
+        # gripper until it is set down.
         return [
-            self.tool_center_point_goal(
-                retreat,
-                self.arm,
-                max_linear_velocity=self.transport_linear_velocity,
+            self._keeping_hold(
+                step=self.tool_center_point_goal(
+                    retreat,
+                    self.arm,
+                    max_linear_velocity=self.transport_linear_velocity,
+                )
             ),
-            self.tool_center_point_goal(
-                grasp,
-                self.arm,
-                max_linear_velocity=self.placing_linear_velocity,
+            self._keeping_hold(
+                step=self.tool_center_point_goal(
+                    grasp,
+                    self.arm,
+                    max_linear_velocity=self.placing_linear_velocity,
+                )
             ),
             Parallel(
                 nodes=[
@@ -150,6 +161,14 @@ class PlaceAction(
     @property
     def variable_poses(self) -> list[Pose]:
         return self._tool_goals.poses
+
+    def _keeping_hold(self, *, step: StatechartNode) -> Parallel:
+        """
+        :param step: A step moving the object before it is set down.
+        :return: `step`, failing once :attr:`arm` is seen to no longer hold
+            :attr:`object_designator`.
+        """
+        return Parallel(nodes=[step, FactStaysTrue(fact=self._holding_the_object)])
 
     @property
     def _holding_the_object(self) -> Holding:

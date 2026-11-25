@@ -324,3 +324,24 @@ class EffectNotAchieved(PlanFailure):
             "Check the parameters the action was given, such as a grasp that does not "
             "close on the object."
         )
+
+
+@dataclass(kw_only=True)
+class FactBecameFalse(PlanFailure):
+    """
+    Raised when a fact an action needs to stay true while it runs is seen false.
+    """
+
+    fact: Fact
+    """
+    The fact that became false.
+    """
+
+    def error_message(self) -> str:
+        return f"{type(self.fact).__name__} became false while it had to stay true."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Bring the fact about again, such as by picking up an object that slipped "
+            "out of the gripper, and retry the action."
+        )

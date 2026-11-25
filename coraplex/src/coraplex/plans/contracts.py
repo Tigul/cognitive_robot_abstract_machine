@@ -8,12 +8,20 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
-from coraplex.plans.failures import EffectNotAchieved, PreconditionNotMet
+import krrood.symbolic_math.symbolic_math as sm
+from coraplex.plans.failures import (
+    EffectNotAchieved,
+    FactBecameFalse,
+    PreconditionNotMet,
+)
 from coraplex.robot_plans.actions.base import Action
 from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import LifeCycleValue
+from cramph.node import EndedByOwner, FailsOnObservingFalse, NodeArtifacts
+from giskardpy.motion_statechart.graph_node import MotionStatechartNode
 from krrood.entity_query_language.predicate import Predicate
 from krrood.patterns.classproperty import classproperty
+from semantic_digital_twin.world import World
 
 # %% facts and effects
 
@@ -34,6 +42,22 @@ class Fact(Predicate, ABC):
             fact's own evaluation.
         """
         return self()
+
+
+@dataclass(kw_only=True, eq=False)
+class ObservableFact(Fact, ABC):
+    """
+    A fact whose truth can also be read on every tick from the state of the world, as
+    the observation of a statechart node.
+    """
+
+    @abstractmethod
+    def build_observation(self, *, world: World) -> sm.Scalar:
+        """
+        :param world: The world whose state the observation reads.
+        :return: A trinary expression that is true only where the fact is true, false
+            only where it is false, and unknown where the state alone cannot tell.
+        """
 
 
 @dataclass(kw_only=True)
@@ -272,3 +296,49 @@ class ContractChecking(ContextExtension):
             )
         )
         return is_as_expected
+
+
+# %% keeping a fact true while a plan runs
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class FactStaysTrue(FailsOnObservingFalse, EndedByOwner, MotionStatechartNode):
+    """
+    Observes True while :attr:`fact` is not seen false, so the nodes running beside it
+    can still reach their goals, and fails on the tick it is seen false.
+    """
+
+    fact: ObservableFact
+    """
+    The fact that has to stay true while this node runs.
+    """
+
+    def build_artifacts(self) -> NodeArtifacts:
+        seen = self.fact.build_observation(world=self.context.world)
+        return NodeArtifacts(
+            observation=sm.if_greater(
+                seen,
+                sm.Scalar.const_false(),
+                sm.Scalar.const_true(),
+                sm.Scalar.const_false(),
+            )
+        )
+
+    def on_end(self) -> None:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.on_end` in recording a failure
+        in the history of the context's :class:`ContractChecking`, if it has one.
+
+        :raises FactBecameFalse: If this node failed, as :attr:`fact` was seen false.
+        """
+        super().on_end()
+        if self.life_cycle_state != LifeCycleValue.FAILED:
+            return
+        checking = self.context.get_extension(extension_type=ContractChecking)
+        if checking is not None:
+            checking.history.track(fact=self.fact).record(
+                change=TruthChange(
+                    is_true=False, tick=self.context.tick_count, cause=None
+                )
+            )
+        raise FactBecameFalse(fact=self.fact)

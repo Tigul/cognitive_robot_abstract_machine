@@ -16,7 +16,11 @@ from coraplex.plans.contracts import (
     FactTimeline,
     TruthChange,
 )
-from coraplex.plans.failures import EffectNotAchieved, PreconditionNotMet
+from coraplex.plans.failures import (
+    EffectNotAchieved,
+    FactBecameFalse,
+    PreconditionNotMet,
+)
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpAction
 from coraplex.robot_plans.actions.core.placing import PlaceAction
@@ -24,7 +28,9 @@ from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.exceptions import HoldingNeedsAContext
 from coraplex.robot_plans.holding import ContactOnEveryFinger, Holding
 from cramph.composites import Sequence
+from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
+from cramph.world_modification_nodes import MoveBranch
 from krrood.entity_query_language.factories import a, variable_from
 from krrood.utils import recursive_subclasses
 from krrood_spatial_math.spatial_types import Pose
@@ -36,16 +42,13 @@ from ...plan_running import run_plan
 # %% grasps of the milk on the counter
 
 
-def moved_grasp(
-    *, grasp: GraspCandidate, along_y: float = 0.0, along_z: float = 0.0
-) -> GraspCandidate:
+def moved_pose(*, pose: Pose, along_y: float = 0.0, along_z: float = 0.0) -> Pose:
     """
-    :param grasp: A grasp expressed in the frame of the object it takes.
-    :param along_y: How far to move the grasp along the y-axis of that frame, in metres.
-    :param along_z: How far to move the grasp along the z-axis of that frame, in metres.
-    :return: `grasp`, moved by those distances.
+    :param pose: The pose to move.
+    :param along_y: How far to move it along the y-axis of its frame, in metres.
+    :param along_z: How far to move it along the z-axis of its frame, in metres.
+    :return: A copy of `pose`, moved by those distances.
     """
-    pose = grasp.grasp_pose
     moved = Pose(
         position=pose.position,
         orientation=pose.orientation,
@@ -53,7 +56,20 @@ def moved_grasp(
     )
     moved.y = float(pose.y) + along_y
     moved.z = float(pose.z) + along_z
-    return GraspCandidate(grasp.graspable, moved)
+    return moved
+
+
+def moved_grasp(
+    *, grasp: GraspCandidate, along_y: float = 0.0, along_z: float = 0.0
+) -> GraspCandidate:
+    """
+    :param grasp: A grasp expressed in the frame of the object it takes.
+    :return: `grasp`, moved along the axes of that frame as :func:`moved_pose` moves.
+    """
+    return GraspCandidate(
+        grasp.graspable,
+        moved_pose(pose=grasp.grasp_pose, along_y=along_y, along_z=along_z),
+    )
 
 
 def grasp_above_the_milk(*, grasp: GraspCandidate) -> GraspCandidate:
@@ -378,6 +394,110 @@ def test_a_trial_keeps_a_history_of_its_own(pr2_apartment_context):
         fact=Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
     ).changes
     assert [type(change.cause) for change in changes] == [GraspingAction, PlaceAction]
+
+
+# %% reading a fact on every tick
+
+
+def test_a_hand_away_from_the_milk_is_seen_not_to_hold_it(pr2_apartment_context):
+    """
+    In front of the counter the parked gripper is too far from the milk to touch it.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    run_plan(
+        in_front_of_the_counter(
+            robot=robot, world=world, action=ParkArmsAction(arms=robot.all_arms)
+        ),
+        extensions,
+    )
+    holding = Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+
+    [seen] = holding.build_observation(world=world).evaluate()
+
+    assert seen == ObservationStateValue.FALSE
+
+
+def test_geometry_alone_cannot_tell_that_a_closed_hand_holds_the_milk(
+    pr2_apartment_context,
+):
+    """
+    A hand closed on the milk and one closed beside it look alike to geometry.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    arm = robot.right_arm
+    run_plan(
+        in_front_of_the_counter(
+            robot=robot, world=world, action=GraspingAction(grasp=grasp, arm=arm)
+        ),
+        extensions,
+    )
+    holding = Holding(end_effector=arm.end_effector, body=milk.root)
+
+    [seen] = holding.build_observation(world=world).evaluate()
+
+    assert seen == ObservationStateValue.UNKNOWN
+
+
+def leaving_the_milk_behind_and_placing_it(*, robot, world) -> Sequence:
+    """
+    :return: A plan picking up the milk, leaving it where the pick up lifted it, and
+        then placing it further along the counter, so the gripper arrives empty.
+    """
+    milk, grasp = milk_and_its_grasp(world=world)
+    return picking_up_then(
+        robot=robot,
+        world=world,
+        grasp=grasp,
+        then=Sequence(
+            nodes=[
+                MoveBranch(branch_root=milk.root, new_parent=world.root),
+                PlaceAction(
+                    arm=robot.right_arm,
+                    object_designator=milk,
+                    target_location=moved_pose(pose=milk.root.global_pose, along_y=0.4),
+                ),
+            ]
+        ),
+    )
+
+
+def test_a_place_fails_once_the_object_is_no_longer_in_the_gripper(
+    pr2_apartment_context,
+):
+    """
+    The place starts with the fingers still around the milk, and fails on its way to the
+    target, before it sets anything down.
+    """
+    world, robot, extensions = pr2_apartment_context
+
+    with pytest.raises(FactBecameFalse):
+        run_plan(
+            leaving_the_milk_behind_and_placing_it(robot=robot, world=world), extensions
+        )
+
+
+def test_the_history_records_a_lost_hold_without_a_cause(pr2_apartment_context):
+    """
+    No action ended the hold, so its end is a change nothing explains.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    checking = ContractChecking()
+    plan = leaving_the_milk_behind_and_placing_it(robot=robot, world=world)
+
+    with pytest.raises(FactBecameFalse):
+        run_plan(plan, [*extensions, checking])
+
+    [grasping] = [node for node in plan.descendants if isinstance(node, GraspingAction)]
+    changes = checking.history.track(
+        fact=Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+    ).changes
+    assert [(change.is_true, change.cause) for change in changes] == [
+        (True, grasping),
+        (False, None),
+    ]
 
 
 # %% grounding against the contracts

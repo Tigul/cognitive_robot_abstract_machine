@@ -8,7 +8,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from coraplex.plans.contracts import Fact
+import krrood.symbolic_math.symbolic_math as sm
+from coraplex.plans.contracts import ObservableFact
 from coraplex.robot_plans.exceptions import (
     EndEffectorHasNoFingers,
     HoldingNeedsAContext,
@@ -18,18 +19,21 @@ from krrood.entity_query_language.predicate import Triple
 from semantic_digital_twin.reasoning.predicates import InContactWith
 from semantic_digital_twin.robots.robot_part_mixins import HasFingers
 from semantic_digital_twin.robots.robot_parts import EndEffector
+from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.world_entity import Body
 
 # %% the fact
 
 
 @dataclass(kw_only=True, unsafe_hash=True)
-class Holding(Fact, Triple[EndEffector, Body]):
+class Holding(ObservableFact, Triple[EndEffector, Body]):
     """
     Whether an end effector holds a body, so the body moves with it.
 
     Which evidence counts depends on how the executor moves the fingers, so the
-    :class:`HoldingReasoning` of the context decides it.
+    :class:`HoldingReasoning` of the context decides it. Its observation is false once
+    the body is too far from the tool frame for the hand to touch it, and unknown
+    otherwise, since geometry alone never shows a hold.
     """
 
     end_effector: EndEffector
@@ -57,6 +61,34 @@ class Holding(Fact, Triple[EndEffector, Body]):
         """
         return context.require_extension(extension_type=HoldingReasoning).is_holding(
             fact=self
+        )
+
+    def build_observation(self, *, world: World) -> sm.Scalar:
+        # TODO: this observation is not finished; it only sees a hold lost once the body
+        #  is out of the hand's reach, never a hold that is true.
+        tool_frame = self.end_effector.tool_frame
+        distance = world.compose_forward_kinematics_expression(
+            tool_frame, self.body
+        ).position.norm()
+        # How far the hand reaches from its tool frame, and the body from its origin,
+        # with the fingers as they are when the observation is built.
+        hand_reach = (
+            self.end_effector.as_bounding_box_collection_in_frame(tool_frame)
+            .bounding_box()
+            .to_array_bounds()
+            .enclosing_radius
+        )
+        body_reach = (
+            self.body.collision.as_bounding_box_collection_in_frame(self.body)
+            .bounding_box()
+            .to_array_bounds()
+            .enclosing_radius
+        )
+        return sm.if_greater(
+            distance,
+            hand_reach + body_reach,
+            sm.Scalar.const_false(),
+            sm.Scalar.const_trinary_unknown(),
         )
 
     def __call__(self) -> bool:
