@@ -9,6 +9,7 @@ from coraplex.plans.contracts import (
     Fact,
     FactStaysTrue,
     HasContract,
+    ObservableFact,
 )
 from coraplex.robot_plans.actions.base import SequentialAction
 from coraplex.robot_plans.holding import Holding
@@ -187,6 +188,11 @@ class PlaceAction(
     @property
     def robot_preconditions(self) -> list[Fact]:
         return [self._holding_the_object]
+
+    @property
+    def maintained_facts(self) -> list[ObservableFact]:
+        # the hold lasts only until the object is set down, see _keeping_hold
+        return []
 
     @property
     def effects(self) -> list[Effect]:

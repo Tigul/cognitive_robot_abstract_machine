@@ -20,6 +20,9 @@ from semantic_digital_twin.reasoning.predicates import InContactWith
 from semantic_digital_twin.robots.robot_part_mixins import HasFingers
 from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.shape_collection import (
+    BoundingBoxCollection,
+)
 from semantic_digital_twin.world_description.world_entity import Body
 
 # %% the fact
@@ -70,10 +73,18 @@ class Holding(ObservableFact, Triple[EndEffector, Body]):
         distance = world.compose_forward_kinematics_expression(
             tool_frame, self.body
         ).position.norm()
-        # How far the hand reaches from its tool frame, and the body from its origin,
-        # with the fingers as they are when the observation is built.
+        # How far the hand's own bodies reach from its tool frame, leaving out what
+        # hangs below it, and the body from its origin, as they are when it is built.
+        held_bodies = self.end_effector.held_bodies
         hand_reach = (
-            self.end_effector.as_bounding_box_collection_in_frame(tool_frame)
+            BoundingBoxCollection.merge_all(
+                (
+                    hand_body.collision.as_bounding_box_collection_in_frame(tool_frame)
+                    for hand_body in self.end_effector.bodies_with_collision
+                    if hand_body not in held_bodies
+                ),
+                tool_frame,
+            )
             .bounding_box()
             .to_array_bounds()
             .enclosing_radius

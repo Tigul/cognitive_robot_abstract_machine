@@ -5,10 +5,16 @@ the effects they bring about.
 
 from __future__ import annotations
 
-from abc import ABC
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from coraplex.plans.contracts import BecomesTrue, Effect, Fact, HasContract
+from coraplex.plans.contracts import (
+    BecomesTrue,
+    Effect,
+    Fact,
+    HasContract,
+    ObservableFact,
+)
 from coraplex.robot_plans.holding import Holding
 from coraplex.robot_plans.mixins import HasGraspChoice
 
@@ -30,6 +36,10 @@ class TakesHold(HasContract, HasGraspChoice, ABC):
         return []
 
     @property
+    def maintained_facts(self) -> list[ObservableFact]:
+        return []
+
+    @property
     def effects(self) -> list[Effect]:
         return [
             BecomesTrue(
@@ -38,3 +48,38 @@ class TakesHold(HasContract, HasGraspChoice, ABC):
                 )
             )
         ]
+
+
+# %% working with a held tool
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class UsesHeldTool(HasContract, ABC):
+    """
+    An action working with a tool that its arm has to hold from its start to its end.
+    """
+
+    @property
+    @abstractmethod
+    def tool_hold(self) -> Holding:
+        """
+        :return: The fact that the arm of the action holds the tool it works with.
+        """
+
+    @property
+    def world_preconditions(self) -> list[Fact]:
+        return []
+
+    @property
+    def robot_preconditions(self) -> list[Fact]:
+        return []
+
+    @property
+    def maintained_facts(self) -> list[ObservableFact]:
+        return [self.tool_hold]
+
+    @property
+    def effects(self) -> list[Effect]:
+        # what working with a tool changes, such as mixed or poured contents, is not
+        # part of the world model
+        return []

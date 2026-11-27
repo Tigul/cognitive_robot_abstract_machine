@@ -13,6 +13,7 @@ from coraplex.plans.contracts import (
     ContractChecking,
     Fact,
     FactHistory,
+    FactStaysTrue,
     FactTimeline,
     TruthChange,
 )
@@ -21,13 +22,19 @@ from coraplex.plans.failures import (
     FactBecameFalse,
     PreconditionNotMet,
 )
+from coraplex.robot_plans.actions.composite.tool_based import (
+    MixingAction,
+    PouringAction,
+    WipingAction,
+)
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpAction
 from coraplex.robot_plans.actions.core.placing import PlaceAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
+from coraplex.robot_plans.contracts import UsesHeldTool
 from coraplex.robot_plans.exceptions import HoldingNeedsAContext
 from coraplex.robot_plans.holding import ContactOnEveryFinger, Holding
-from cramph.composites import Sequence
+from cramph.composites import Parallel, Sequence
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
 from cramph.world_modification_nodes import MoveBranch
@@ -35,9 +42,17 @@ from krrood.entity_query_language.factories import a, variable_from
 from krrood.utils import recursive_subclasses
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Milk,
+    PouringCup,
+    Sponge,
+    Whisk,
+)
+from semantic_digital_twin.world_description.world_entity import Body
 
 from ...plan_running import run_plan
+from ..conftest import expand
+from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
 
 # %% grasps of the milk on the counter
 
@@ -498,6 +513,102 @@ def test_the_history_records_a_lost_hold_without_a_cause(pr2_apartment_context):
         (True, grasping),
         (False, None),
     ]
+
+
+# %% facts an action keeps true
+
+
+def mixing_with(*, robot, tool: Body, container: Body) -> MixingAction:
+    """
+    :return: A mixing in `container` with `tool` as the whisk.
+    """
+    return MixingAction(container=container, arm=robot.right_arm, tool=Whisk(root=tool))
+
+
+def wiping_with(*, robot, tool: Body, container: Body) -> WipingAction:
+    """
+    :return: A wipe of `container` with `tool` as the sponge.
+    """
+    return WipingAction(arm=robot.right_arm, tool=Sponge(root=tool), surface=container)
+
+
+def pouring_with(*, robot, tool: Body, container: Body) -> PouringAction:
+    """
+    :return: A pouring from `tool` as the cup into `container`.
+    """
+    return PouringAction(
+        target_container=container,
+        source_container=PouringCup(root=tool),
+        arm=robot.right_arm,
+    )
+
+
+tool_actions = pytest.mark.parametrize(
+    "tool_action", [mixing_with, wiping_with, pouring_with], ids=lambda f: f.__name__
+)
+
+
+def a_tool_out_of_reach_and_a_container(*, world, robot) -> tuple[Body, Body]:
+    """
+    :return: A tool the kinematic structure hangs on the right hand of `robot`, as a
+        missed grasp leaves it, but half a metre away from it, and a container to use
+        it on.
+    """
+    return (
+        _attach_box_to_gripper(
+            world, robot, "tool_out_of_reach", (0.04, 0.04, 0.2), 0.5
+        ),
+        _add_box_body(world, "container", (0.2, 0.2, 0.1), (2.4, 2.2, 1.0)),
+    )
+
+
+@tool_actions
+def test_an_action_runs_its_steps_beside_the_facts_it_keeps_true(
+    pr2_apartment_context, tool_action
+):
+    """
+    Each fact kept true is watched for as long as the action runs, whichever way the
+    action runs its steps.
+    """
+    world, robot, extensions = pr2_apartment_context
+    tool, container = a_tool_out_of_reach_and_a_container(world=world, robot=robot)
+    action = tool_action(robot=robot, tool=tool, container=container)
+
+    expand(action, extensions)
+
+    [monitor] = [node for node in action.descendants if isinstance(node, FactStaysTrue)]
+    assert monitor.fact == action.tool_hold
+    assert isinstance(monitor.parent_node, Parallel)
+    assert monitor.parent_node in [action, *action.nodes]
+
+
+@tool_actions
+def test_a_tool_action_fails_once_its_tool_is_seen_out_of_the_hand(
+    pr2_apartment_context, tool_action
+):
+    """
+    A tool out of reach of the hand cannot be in it, so the action fails before its
+    motion gets anywhere.
+    """
+    world, robot, extensions = pr2_apartment_context
+    tool, container = a_tool_out_of_reach_and_a_container(world=world, robot=robot)
+
+    with pytest.raises(FactBecameFalse):
+        run_plan(tool_action(robot=robot, tool=tool, container=container), extensions)
+
+
+def test_a_tool_action_needs_its_tool_held_when_it_starts(pr2_apartment_context):
+    """
+    A fact kept true has to be true already when the action starts.
+    """
+    world, robot, extensions = pr2_apartment_context
+    tool, container = a_tool_out_of_reach_and_a_container(world=world, robot=robot)
+    mixing = mixing_with(robot=robot, tool=tool, container=container)
+
+    with pytest.raises(PreconditionNotMet) as raised:
+        run_plan(mixing, [*extensions, ContractChecking()])
+
+    assert raised.value.fact == mixing.tool_hold
 
 
 # %% grounding against the contracts

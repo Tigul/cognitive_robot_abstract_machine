@@ -44,6 +44,8 @@ from coraplex.robot_plans.actions.base import (
     SequentialAction,
     TryAllAction,
 )
+from coraplex.robot_plans.contracts import UsesHeldTool
+from coraplex.robot_plans.holding import Holding
 from coraplex.robot_plans.mixins import MovesToolCenterPoint
 from cramph.composites import Parallel, PausedUntilTrue
 from giskardpy.motion_statechart.weights import DefaultWeights
@@ -85,7 +87,7 @@ class FullBodyControlledAction(Action, ABC):
 
 @dataclass(kw_only=True, eq=False, repr=False)
 class ToolMotionAction(
-    FullBodyControlledAction, MovesToolCenterPoint, ActionOfSteps, ABC
+    UsesHeldTool, FullBodyControlledAction, MovesToolCenterPoint, ActionOfSteps, ABC
 ):
     """
     An action that moves a tool along a sampled tool path while keeping the tool aligned
@@ -112,6 +114,10 @@ class ToolMotionAction(
     How many waypoints ahead the tool may already be heading for, so a path is followed
     as a continuous stroke rather than stopping at every point.
     """
+
+    @property
+    def tool_hold(self) -> Holding:
+        return Holding(end_effector=self.arm.end_effector, body=self.tool.root)
 
     @abstractmethod
     def _build_tool_path(self) -> ToolPath:
@@ -413,7 +419,9 @@ class WipingAction(ToolMotionAction, TryAllAction):
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
-class PouringAction(FullBodyControlledAction, MovesToolCenterPoint, SequentialAction):
+class PouringAction(
+    UsesHeldTool, FullBodyControlledAction, MovesToolCenterPoint, SequentialAction
+):
     """
     Pour from a held source container into a target container by tilting the source next
     to the target's rim.
@@ -461,6 +469,12 @@ class PouringAction(FullBodyControlledAction, MovesToolCenterPoint, SequentialAc
     """
     TCP height in meters above the target container for the pre-pour pose.
     """
+
+    @property
+    def tool_hold(self) -> Holding:
+        return Holding(
+            end_effector=self.arm.end_effector, body=self.source_container.root
+        )
 
     def _effective_pour_side(self) -> PouringSide:
         """

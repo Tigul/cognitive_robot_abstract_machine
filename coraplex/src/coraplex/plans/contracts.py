@@ -17,7 +17,12 @@ from coraplex.plans.failures import (
 from coraplex.robot_plans.actions.base import Action
 from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import LifeCycleValue
-from cramph.node import EndedByOwner, FailsOnObservingFalse, NodeArtifacts
+from cramph.node import (
+    EndedByOwner,
+    FailsOnObservingFalse,
+    NodeArtifacts,
+    StatechartNode,
+)
 from giskardpy.motion_statechart.graph_node import MotionStatechartNode
 from krrood.entity_query_language.predicate import Predicate
 from krrood.patterns.classproperty import classproperty
@@ -107,12 +112,12 @@ class BecomesFalse(Effect):
 @dataclass(eq=False, repr=False, kw_only=True)
 class HasContract(Action, ABC):
     """
-    An action that states what must hold before it starts and what it changes.
+    An action that states what must hold before it starts, what it keeps true while it
+    runs, and what it changes.
 
     The contract is read from the action's parameters only, so it can be read on every
-    candidate a statement produces, before any of them joins a statechart. It is
-    checked while the action runs only where the context holds a
-    :class:`ContractChecking`.
+    candidate a statement produces. Facts kept true are watched on every tick, the rest
+    only where the context holds a :class:`ContractChecking`.
     """
 
     @property
@@ -132,10 +137,28 @@ class HasContract(Action, ABC):
 
     @property
     @abstractmethod
+    def maintained_facts(self) -> list[ObservableFact]:
+        """
+        :return: The facts that must be true when the action starts and stay true for as
+            long as it runs.
+        """
+
+    @property
+    @abstractmethod
     def effects(self) -> list[Effect]:
         """
         :return: The facts the action changes once it succeeded.
         """
+
+    def create_monitors(self) -> list[StatechartNode]:
+        """
+        Differs from :meth:`~coraplex.robot_plans.actions.base.Action.create_monitors`
+        in watching each of :attr:`maintained_facts`.
+        """
+        return [
+            *super().create_monitors(),
+            *[FactStaysTrue(fact=fact) for fact in self.maintained_facts],
+        ]
 
     def on_start(self) -> None:
         """
@@ -249,9 +272,14 @@ class ContractChecking(ContextExtension):
     def raise_unless_preconditions_hold(self, *, action: HasContract) -> None:
         """
         :param action: The action that is starting.
-        :raises PreconditionNotMet: If one of its preconditions is not true.
+        :raises PreconditionNotMet: If one of its preconditions or the facts it keeps
+            true is not true.
         """
-        for fact in [*action.world_preconditions, *action.robot_preconditions]:
+        for fact in [
+            *action.world_preconditions,
+            *action.robot_preconditions,
+            *action.maintained_facts,
+        ]:
             if not self._record_truth(
                 fact=fact, action=action, expected_truth=True, cause=None
             ):

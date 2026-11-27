@@ -201,11 +201,19 @@ class Action(CompositeNode, ABC):
                 self.temporary_collision_rules
             )
 
+    def create_monitors(self) -> list[StatechartNode]:
+        """
+        :return: New nodes running beside everything this action does, none by
+            default. Each observes True until it fails, which fails the action. Called
+            once, when the action is expanded.
+        """
+        return []
+
     @abstractmethod
     def _create_children(self) -> None:
         """
         Puts the nodes doing what this action does below it, in the shape of its kind of
-        action.
+        action, beside the nodes :meth:`create_monitors` creates.
         """
 
 
@@ -222,7 +230,9 @@ class GoalAction(Action, SucceedsOnObservingTrue, FailsOnObservingFalse, ABC):
 
     goal: StatechartNode | None = expanded_child_field(default=None)
     """
-    The child reaching the goal of this action, None until the action was expanded.
+    The child reaching the goal of this action, beside the nodes
+    :meth:`~Action.create_monitors` creates if there are any, None until the action was
+    expanded.
     """
 
     @abstractmethod
@@ -237,7 +247,13 @@ class GoalAction(Action, SucceedsOnObservingTrue, FailsOnObservingFalse, ABC):
         Puts the goal below this action and ends it once it is at its goal, unless it
         decides its own success.
         """
-        self.goal = self.create_goal()
+        goal = self.create_goal()
+        monitors = self.create_monitors()
+        self.goal = (
+            Parallel(name=f"{self.name}/monitored", nodes=[goal, *monitors])
+            if monitors
+            else goal
+        )
         self._add_child_to_statechart(node=self.goal)
         self._succeed_at_its_goal(child=self.goal)
 
@@ -268,7 +284,17 @@ class ActionOfSteps(Action, ControlStructureNode, ABC):
     """
     The steps of this action, which :meth:`create_steps` creates when the action is
     expanded, and which plan transformations may add to.
+
+    Where the action has monitors, see :meth:`~Action.create_monitors`, it holds them as
+    well, as :meth:`_run_beside` arranges.
     """
+
+    @classproperty
+    @abstractmethod
+    def step_control_structure(cls) -> type[ControlStructureNode]:
+        """
+        :return: The control structure this action runs its steps as.
+        """
 
     @abstractmethod
     def create_steps(self) -> list[StatechartNode]:
@@ -281,8 +307,30 @@ class ActionOfSteps(Action, ControlStructureNode, ABC):
         """
         Puts the steps below this action and lets the control structure node wire them.
         """
-        self.nodes = [self._as_node(node=step) for step in self.create_steps()]
+        steps = [self._as_node(node=step) for step in self.create_steps()]
+        monitors = self.create_monitors()
+        self.nodes = (
+            self._run_beside(steps=steps, monitors=monitors) if monitors else steps
+        )
         self.adopt_handed_children()
+
+    def _run_beside(
+        self, *, steps: list[StatechartNode], monitors: list[StatechartNode]
+    ) -> list[StatechartNode]:
+        """
+        :return: The children running `steps` the way this action runs them, side by
+            side with `monitors`: a single parallel of both, with the steps in a
+            :attr:`step_control_structure` of their own.
+        """
+        return [
+            Parallel(
+                name=f"{self.name}/monitored",
+                nodes=[
+                    self.step_control_structure(name=f"{self.name}/steps", nodes=steps),
+                    *monitors,
+                ],
+            )
+        ]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -290,6 +338,10 @@ class SequentialAction(ActionOfSteps, Sequence, ABC):
     """
     An action running its steps one after another, done once the last one succeeded.
     """
+
+    @classproperty
+    def step_control_structure(cls) -> type[ControlStructureNode]:
+        return Sequence
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -304,6 +356,19 @@ class ParallelAction(ActionOfSteps, Parallel, ABC):
     None, so every step has to be at its goal; how many have to be is up to the action,
     not a parameter it is described by.
     """
+
+    @classproperty
+    def step_control_structure(cls) -> type[ControlStructureNode]:
+        return Parallel
+
+    def _run_beside(
+        self, *, steps: list[StatechartNode], monitors: list[StatechartNode]
+    ) -> list[StatechartNode]:
+        """
+        Differs from :meth:`ActionOfSteps._run_beside` in running `monitors` as further
+        steps, since a monitor observes True for as long as it does not fail.
+        """
+        return [*steps, *monitors]
 
     @property
     def inherent_success_condition(self) -> Scalar:
@@ -321,3 +386,7 @@ class TryAllAction(ActionOfSteps, TryAll, ABC):
     An action running its steps side by side as alternatives, done once one of them
     succeeded.
     """
+
+    @classproperty
+    def step_control_structure(cls) -> type[ControlStructureNode]:
+        return TryAll

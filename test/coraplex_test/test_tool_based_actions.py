@@ -497,7 +497,7 @@ def test_a_wipe_stalled_within_its_tolerance_of_the_final_waypoint_is_done(
     run_plan(wiping, extensions)
 
     [final_waypoint_check] = [
-        node for node in wiping.nodes if isinstance(node, PausedUntilTrue)
+        node for node in wiping.descendants if isinstance(node, PausedUntilTrue)
     ]
     assert final_waypoint_check.life_cycle_state == LifeCycleValue.SUCCEEDED
 
