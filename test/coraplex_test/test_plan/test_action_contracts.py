@@ -9,9 +9,9 @@ import inspect
 
 import pytest
 
+from coraplex.facts.base import Fact
 from coraplex.plans.contracts import (
     ContractChecking,
-    Fact,
     FactHistory,
     FactStaysTrue,
     FactTimeline,
@@ -32,9 +32,9 @@ from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpActi
 from coraplex.robot_plans.actions.core.placing import PlaceAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.contracts import UsesHeldTool
-from coraplex.robot_plans.exceptions import HoldingNeedsAContext
-from coraplex.robot_plans.holding import ContactOnEveryFinger, Holding
-from coraplex.robot_plans.supported import Supported
+from coraplex.facts.exceptions import HoldingNeedsAContext
+from coraplex.facts.holding import ContactOnEveryFinger, Holding
+from coraplex.facts.supported import Supported
 from cramph.composites import Parallel, Sequence
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode

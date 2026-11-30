@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from coraplex.plans.contracts import Fact
+from coraplex.facts.base import Fact
 from krrood.entity_query_language.predicate import RenderedFields
 from krrood.entity_query_language.verbalization.fragments.base import (
     VerbalizationFragment,

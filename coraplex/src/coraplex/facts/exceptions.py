@@ -1,5 +1,5 @@
 """
-Exceptions raised by what robot plans reason about.
+Exceptions raised while facts are judged.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing_extensions import TYPE_CHECKING
 from krrood.exceptions import DataclassException
 
 if TYPE_CHECKING:
-    from coraplex.robot_plans.holding import Holding
+    from coraplex.facts.holding import Holding
     from semantic_digital_twin.robots.robot_parts import EndEffector
 
 # %% holding
@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 @dataclass(kw_only=True)
 class HoldingNeedsAContext(DataclassException):
     """
-    Raised when a :class:`~coraplex.robot_plans.holding.Holding` is evaluated on its
-    own, although which evidence of holding counts depends on what runs the plan.
+    Raised when a :class:`~coraplex.facts.holding.Holding` is evaluated on its own,
+    although which evidence of holding counts depends on what runs the plan.
     """
 
     fact: Holding

@@ -9,8 +9,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import krrood.symbolic_math.symbolic_math as sm
-from coraplex.plans.contracts import ObservableFact
-from coraplex.robot_plans.exceptions import (
+from coraplex.facts.base import ObservableFact
+from coraplex.facts.exceptions import (
     EndEffectorHasNoFingers,
     HoldingNeedsAContext,
 )

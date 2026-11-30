@@ -8,14 +8,13 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from coraplex.facts.base import Fact, ObservableFact
 from coraplex.plans.contracts import (
     BecomesTrue,
     Effect,
-    Fact,
     HasContract,
-    ObservableFact,
 )
-from coraplex.robot_plans.holding import Holding
+from coraplex.facts.holding import Holding
 from coraplex.robot_plans.mixins import HasGraspChoice
 
 # %% taking hold

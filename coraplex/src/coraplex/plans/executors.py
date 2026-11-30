@@ -26,7 +26,7 @@ from coraplex.plans.failures import (
 from coraplex.plans.plan_transformation import PlanRewriting, PlanTransformation
 from coraplex.plans.underspecified import UnderspecifiedChildChooser
 from coraplex.robot_plans.actions.base import Action
-from coraplex.robot_plans.holding import ContactOnEveryFinger
+from coraplex.facts.holding import ContactOnEveryFinger
 from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
@@ -542,8 +542,8 @@ class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     def default_context_extensions(self) -> list[ContextExtension]:
         """
         Differs from :meth:`PlanExecutor.default_context_extensions` in also judging
-        holding by :class:`~coraplex.robot_plans.holding.ContactOnEveryFinger`, since
-        the fingers pass through what they close on.
+        holding by :class:`~coraplex.facts.holding.ContactOnEveryFinger`, since the
+        fingers pass through what they close on.
         """
         return [*super().default_context_extensions(), ContactOnEveryFinger()]
 

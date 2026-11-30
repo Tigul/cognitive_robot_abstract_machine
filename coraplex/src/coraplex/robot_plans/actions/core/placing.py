@@ -3,18 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from cramph.node import StatechartNode
+from coraplex.facts.base import Fact, ObservableFact
 from coraplex.plans.contracts import (
     BecomesFalse,
     BecomesTrue,
     Effect,
-    Fact,
     FactStaysTrue,
     HasContract,
-    ObservableFact,
 )
 from coraplex.robot_plans.actions.base import SequentialAction
-from coraplex.robot_plans.holding import Holding
-from coraplex.robot_plans.supported import Supported
+from coraplex.facts.holding import Holding
+from coraplex.facts.supported import Supported
 from cramph.composites import Parallel
 from coraplex.robot_plans.mixins import (
     GraspPoseSequence,

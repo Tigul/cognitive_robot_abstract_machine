@@ -16,7 +16,8 @@ from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.world_description.world_entity import Body
 
 if TYPE_CHECKING:
-    from coraplex.plans.contracts import Effect, Fact
+    from coraplex.facts.base import Fact
+    from coraplex.plans.contracts import Effect
     from coraplex.robot_plans.actions.base import Action
     from cramph.node import StatechartNode
 

@@ -45,7 +45,7 @@ from coraplex.robot_plans.actions.base import (
     TryAllAction,
 )
 from coraplex.robot_plans.contracts import UsesHeldTool
-from coraplex.robot_plans.holding import Holding
+from coraplex.facts.holding import Holding
 from coraplex.robot_plans.mixins import MovesToolCenterPoint
 from cramph.composites import Parallel, PausedUntilTrue
 from giskardpy.motion_statechart.weights import DefaultWeights
