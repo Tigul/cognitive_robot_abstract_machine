@@ -172,6 +172,14 @@ items:
       by index today; it becomes a message keyed by node id that names the
       structure position it belongs to and carries only the nodes that
       changed. Each update is still appended to state_history.
+      2026-11-30, ichumuh's review found six bugs, all from reports naming no
+      statechart or structure position. User: small stopgaps only, since the
+      plan removes the causes (1d46171545): ReportedStatechart follows one
+      goal and gets a new NodeStatesReceiver per copy; a broken statechart
+      reports no node (Statechart.is_broken); GiskardActionClient drops
+      feedback of goals no longer awaited. Left to giskard-and-executor-as-peers:
+      a failed state update hiding the abort reason, and a choice for a node
+      that never joined aborting the goal (both older than #1057).
 
   - id: node-ownership
     title: "Give every node a tick owner and a structure owner"
@@ -216,6 +224,14 @@ items:
       synchronizer uses one topic per statechart id. Open decision: where it
       lives, since ROS is a soft dependency of cramph (giskardpy middleware,
       a cramph tool module nothing else imports, or its own package).
+      Replaces the stopgaps of #1057 (goal id in ReportedStatechart, feedback
+      of old goals dropped in GiskardActionClient): every message names its
+      statechart (MessageOrigin.model_id per statechart, not one per
+      NodeStatesPublisher) and the structure position it builds on.
+      Requirement (from ichumuh's review of #1057): a broken statechart, whose
+      failed modify() block was never sent, must not publish states of the
+      nodes that block added. #1057 reports no node at all; the synchronizer
+      should report only the nodes covered by what it sent.
 
   - id: giskard-and-executor-as-peers
     title: "Giskard and the plan executor synchronize as peers"
@@ -232,6 +248,12 @@ items:
       works in a locally ticked statechart" warnings in failure_handling.py
       go. The action stays for handing the statechart over and for the
       result. The statechart inspector follows the topic. Labels: api-break.
+      Must also resolve two bugs from ichumuh's review of #1057: the client
+      lacking a node Giskard added (it now follows Giskard's changes) hid the
+      abort reason; decide which error wins when following states fails and
+      the server aborts, since the result stays on the action. And a choice
+      naming a node that never joined aborted the goal (child_choices.py
+      _is_made_after_a_choice_still_to_take), which goes with first_node_index.
 
   - id: partitioned-ticking
     title: "Each peer ticks only the nodes it owns"
