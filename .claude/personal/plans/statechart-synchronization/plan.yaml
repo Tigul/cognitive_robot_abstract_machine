@@ -233,12 +233,32 @@ items:
       has one failure, test_ros2_stuff test_force_impact_node
       (TickLimitReachedError); passed on #1057, cause not yet checked.
 
-  - id: statechart-synchronizer
-    title: "Synchronizer generic over the model it synchronizes, and a statechart synchronizer"
+  - id: synchronizer-ros-base
+    title: "A generic ROS synchronizer in krrood_synchronization, with the world synchronizer on it"
     branch: null
     pull_request_number: null
     track: synchronizer
-    depends_on: [stream-bookkeeping-in-krrood, statechart-modification-records, id-keyed-state-updates]
+    depends_on: [stream-bookkeeping-in-krrood]
+    status: not started
+    notes: >
+      Split off statechart-synchronizer 2026-11-30 (user). A ROS sub-package
+      of krrood_synchronization: one long-lived topic connection per process
+      (publisher, subscriber, one discovery wait) that hands each received
+      message to the synchronizer of the model it names (model_id), and a
+      per-model synchronizer with the stream bookkeeping, lost-message and
+      divergence handling. Message.required_positions: what the publisher had
+      applied of other streams; a message is held back until they are
+      applied. semantic digital twin's Synchronizer / WorldSynchronizer /
+      ModelReloadSynchronizer move onto it (api-break, semantic digital twin
+      code owners). Tests: the existing world synchronizer tests plus the new
+      base against mimics.
+
+  - id: statechart-synchronizer
+    title: "A statechart synchronizer: Giskard publishes, the client follows"
+    branch: null
+    pull_request_number: null
+    track: synchronizer
+    depends_on: [synchronizer-ros-base, statechart-modification-records, id-keyed-state-updates]
     status: not started
     notes: >
       The ROS Synchronizer depends on the world at four points only: the
@@ -268,6 +288,12 @@ items:
       applies received messages between ticks; only states that changed and
       only of nodes covered by sent blocks are published; the action goal
       names the statechart id and the stream position its document covers.
+      Decided 2026-11-30 (user): every change block records whether its copy
+      made or received it, and only made blocks are published; applying a
+      ChildChoiceMessage on Giskard counts as received, so the client's
+      choices are not echoed. A statechart synchronizer registers with the
+      process's topic connection per goal; the result names the final stream
+      position, which the client applies before checking the statechart ended.
       Replaces the stopgaps of #1057 (goal id in ReportedStatechart, feedback
       of old goals dropped in GiskardActionClient): every message names its
       statechart (MessageOrigin.model_id per statechart, not one per
