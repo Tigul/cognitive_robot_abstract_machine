@@ -251,6 +251,23 @@ items:
       in a cramph sub-package that depends on ROS, which nothing else in
       cramph imports (soft ROS dependency, like the statechart inspector).
       Unblocked 2026-11-30: all dependencies merged.
+      Decided 2026-11-30 (user): one shared topic for all statecharts,
+      receivers filter by statechart id (no discovery wait per goal); the
+      generic ROS base of semantic digital twin's Synchronizer moves into a
+      ROS sub-package of krrood_synchronization, subclassed by
+      WorldSynchronizer and the statechart synchronizer (api-break, needs the
+      semantic digital twin code owners); this PR is one-way: Giskard
+      publishes change blocks and node states on the topic, the client
+      executor follows, the feedback drops CHANGE_BLOCKS / NODE_STATES and
+      #1057's stopgaps go. Client-published blocks, the abort-reason bug and
+      the inspector stay with giskard-and-executor-as-peers.
+      Design draft: Statechart gets a UUID id (model_id of its messages); one
+      StatechartUpdate message with an optional change block and optional
+      node states; Message.required_positions in krrood_synchronization, a
+      receiver holds a message back until they are applied; a ticking copy
+      applies received messages between ticks; only states that changed and
+      only of nodes covered by sent blocks are published; the action goal
+      names the statechart id and the stream position its document covers.
       Replaces the stopgaps of #1057 (goal id in ReportedStatechart, feedback
       of old goals dropped in GiskardActionClient): every message names its
       statechart (MessageOrigin.model_id per statechart, not one per
