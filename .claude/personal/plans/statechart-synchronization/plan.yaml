@@ -127,8 +127,12 @@ items:
     pull_request_number: 1037
     track: statechart-structure
     depends_on: []
-    status: in_progress
+    status: done
     notes: >
+      Merged 2026-11-30 (cram2#1037, 14b96441e9). Unresolved threads left on
+      the merged PR: tomsch420 (node.py:1228, classes that serialize the
+      ticking framework instead?) and ichumuh (why the field is not synced,
+      and whether its name misleads when it is None).
       Giskard cannot import perception node classes and the other way round.
       A node whose class is unknown deserializes as a stand-in that keeps its
       id, name, conditions and children, like the nodes
@@ -153,8 +157,10 @@ items:
     pull_request_number: 1057
     track: statechart-state
     depends_on: [stream-bookkeeping-in-krrood, statechart-modification-records]
-    status: in_progress
+    status: done
     notes: >
+      Merged 2026-11-30 (cram2#1057, 1536cc2d13); the abort-reason and choice
+      threads stay open on it for giskard-and-executor-as-peers.
       Draft PR #1057 (2026-11-24, api-break + new-feature): cramph
       ReportedNodeStates (tick, node ids, three value lists) replaces
       giskardpy StatechartStateUpdate; feedback/result key node_states;
@@ -221,6 +227,11 @@ items:
       only on choosing nodes; composite structure copy keeps
       structuring_framework; remove_node/remove_child/replace check first,
       replayed removal uses _remove_node.
+      2026-11-30: merged main (3a10ea8422, ported onto #1037's Framework
+      field) and 1a7f8e72a2 (framework base listed first so node classes keep
+      its default); up to date with main, review required. CI: giskardpy job
+      has one failure, test_ros2_stuff test_force_impact_node
+      (TickLimitReachedError); passed on #1057, cause not yet checked.
 
   - id: statechart-synchronizer
     title: "Synchronizer generic over the model it synchronizes, and a statechart synchronizer"
@@ -234,9 +245,12 @@ items:
       lock, the deserialization kwargs, the publication order and the origin
       id. Put those behind an interface the world and the statechart
       implement; WorldSynchronizer keeps working unchanged. The statechart
-      synchronizer uses one topic per statechart id. Open decision: where it
-      lives, since ROS is a soft dependency of cramph (giskardpy middleware,
-      a cramph tool module nothing else imports, or its own package).
+      synchronizer uses one topic per statechart id.
+      Decided 2026-11-30 (user): the ROS-free part (messages, stream
+      bookkeeping) lives in krrood_synchronization; the ROS synchronizer lives
+      in a cramph sub-package that depends on ROS, which nothing else in
+      cramph imports (soft ROS dependency, like the statechart inspector).
+      Unblocked 2026-11-30: all dependencies merged.
       Replaces the stopgaps of #1057 (goal id in ReportedStatechart, feedback
       of old goals dropped in GiskardActionClient): every message names its
       statechart (MessageOrigin.model_id per statechart, not one per

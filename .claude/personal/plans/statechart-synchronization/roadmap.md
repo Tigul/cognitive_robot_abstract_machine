@@ -113,13 +113,14 @@ only the conditions of the *new* nodes, so a copy keeps the old condition.
 
 ## Open decisions (to discuss with colleagues)
 
-1. Who owns the structure: the plan executor for everything it sent, or each
-   framework for the subtrees it ticks?
+1. ~~Who owns the structure?~~ Decided 2026-11-24 (#1058): a structure owner
+   per composite, defaulting to its tick owner.
 2. Should conditions across peers be restricted to life cycle states?
-3. `MetaData.world_id` → a generic origin id changes a serialized format
-   (api-break). Rename it, or keep the name?
-4. Where does the statechart synchronizer live, given that ROS is a soft
-   dependency of cramph?
+3. ~~`MetaData.world_id`~~ Decided 2026-11-17: renamed to `MessageOrigin.model_id`
+   in krrood (api-break, #1000).
+4. ~~Where does the statechart synchronizer live?~~ Decided 2026-11-30: the
+   ROS-free part in `krrood_synchronization`, the ROS synchronizer in a cramph
+   sub-package that depends on ROS and that nothing else in cramph imports.
 5. Is the generic modification log (`generic-modification-log`) in scope at
    all?
 
