@@ -23,4 +23,7 @@ Done:
   (setup.py build_ext --inplace), git-ignored.
 
 Next:
-- Replies on ichumuh's six threads: not posted; waiting for the user.
+- 2026-11-30: replied to all six of ichumuh's threads (user approved). Resolved the
+  four fixed ones; left open the abort-reason thread (answered his try-except question
+  with a proposal for the peers step) and the choice thread, offering separate bug-fix
+  PRs on main if needed before then. Waiting for ichumuh.
