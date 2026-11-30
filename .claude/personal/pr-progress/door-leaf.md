@@ -1,12 +1,12 @@
-## door-leaf (Tigul#19, plan ra-fetch-upstream)
+PR #1103 (cram2), draft. Labels: api-break, new-feature.
 
 Plan:
-- Port the frame + leaf door from ra-fetch-milestone onto main's API; update old-contract tests (api-break).
+- Discuss the api-break (door.root is now the fixed frame; spawned door bodies
+  renamed to <door>_panel) with the semantic digital twin code owners.
 
 Done:
-- Implementation and tests committed (db31f66be4) and pushed; PR description updated with the migration (door.root is the frame; geometry on door.leaf / body "<name>_leaf").
-- Whole semantic_digital_twin_test package passes; coraplex/giskardpy/sage door tests pass.
-- Decisions: entity_holding lives on HasParts (PartWholeRelationship is gone on main); robocasa doors use Door.from_leaf like the milestone.
+- Renamed the door's moving part from leaf to panel (7f67c8714a); merged
+  cram2/main (035d8c34c8); 501 door-related tests pass; pushed to origin (2026-11-30).
 
 Next:
-- User reviews the draft PR on the fork; then promote to cram2 with /stacked-pr-maintenance and set api-break + new-feature there.
+- Mark ready for review only when the user says so.
