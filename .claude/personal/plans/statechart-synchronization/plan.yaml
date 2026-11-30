@@ -208,6 +208,19 @@ items:
       required_context_extensions. Open decision: does the plan executor own
       the structure of everything it sent, or does each framework own the
       subtrees it ticks?
+      2026-11-30, ichumuh's review: nine findings, unlike #1057's not removed
+      by later steps (they sit in the ownership model the peers and
+      partitioned-ticking steps rely on); all latent, since nothing names a
+      framework. User decided: fix 1-7 and 9 in #1058, terminal nodes stay
+      without an owner (TerminalNode subclass naming one raises), finding 8
+      goes to giskard-and-executor-as-peers. Done in 154ee9292e:
+      GiskardTickedNode / CoraplexTickedNode mixins (Giskard goals on cramph
+      composites, PerceptionTask), test finding ownerless classes; owner's
+      children held unchecked as their parent (_hold_children_of_owner) in
+      replay, whole-document reads and add_nodes_from_json; chosen children
+      only on choosing nodes; composite structure copy keeps
+      structuring_framework; remove_node/remove_child/replace check first,
+      replayed removal uses _remove_node.
 
   - id: statechart-synchronizer
     title: "Synchronizer generic over the model it synchronizes, and a statechart synchronizer"
@@ -254,6 +267,10 @@ items:
       the server aborts, since the result stays on the action. And a choice
       naming a node that never joined aborted the goal (child_choices.py
       _is_made_after_a_choice_still_to_take), which goes with first_node_index.
+      From ichumuh's review of #1058 (finding 8): only the structure owner may
+      choose a child or give up during a tick (Statechart._choose_children_of,
+      CompositeNodeChoosingItsChild.give_up); other frameworks wait for its
+      change. Add both of his test cases (child left / none left).
 
   - id: partitioned-ticking
     title: "Each peer ticks only the nodes it owns"
