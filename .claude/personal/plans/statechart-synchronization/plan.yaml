@@ -252,6 +252,14 @@ items:
       ModelReloadSynchronizer move onto it (api-break, semantic digital twin
       code owners). Tests: the existing world synchronizer tests plus the new
       base against mimics.
+      Planned 2026-11-30: behaviour of the world synchronizers unchanged;
+      required_positions and connection sharing (dispatch by model_id) move on
+      to statechart-synchronizer, which first reads them. World synchronizers
+      do not filter by model_id (every world copy has a random _id). Generic
+      ReceivedMessage moves to krrood_synchronization.messages; the ROS
+      sub-package holds a topic connection (with SynchronizerNotConnectedError)
+      and a synchronizer base whose abstract points are origin, publication
+      turn and handling a received message.
 
   - id: statechart-synchronizer
     title: "A statechart synchronizer: Giskard publishes, the client follows"
