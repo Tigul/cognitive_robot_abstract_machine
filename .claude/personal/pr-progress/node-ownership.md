@@ -8,4 +8,5 @@ Tests: cramph 943/2 skipped; giskardpy motion statechart + orm 611; coraplex tes
 Open: robot runs need partitioned ticking before Giskard reads as itself (Giskard ticks coraplex Actions today).
 2026-11-30: user merged main and pushed f1fa16dd9f; branch now checked out in the main checkout (worktree removed). PR is ready for review (not draft).
 2026-11-30 ichumuh's review: nine findings with failing tests; all 17 reproduced. User: fix 1-7 and 9 here, terminal nodes stay without an owner, 8 to the peers step. Done in 154ee9292e (pushed, description updated): see plan.yaml. Tests: cramph 961/2, giskardpy statechart+orm 623, coraplex plan/failure/orm/perception/owners 325/3, ORM after regen 14, segmind 121/1, experiments 357/12 (circuit_learning needs h5py), ROS state_updates 7, child_choices 6, child_choice_exchange 21, client executor 12, motion_server 63, world_updates 16; krrood check clean.
-Next: replies to ichumuh's nine threads not posted, waiting for the user. Once #1037 merges, merge main. Mark ready only when told.
+2026-11-30: replied on all nine of ichumuh's threads; 1-7 and 9 resolved, 8 left open (peers step).
+Next: user discusses the api-break with the code owners or in Cramgineers. Once #1037 merges, merge main. Mark ready only when told.
