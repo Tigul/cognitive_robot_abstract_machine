@@ -35,6 +35,7 @@ try:
 except ImportError:
     Garmi = None
 
+from .resting_poses import resting_height
 from .sampling import SAMPLING_SEED
 
 try:
@@ -679,7 +680,13 @@ def _apartment_world_setup():
     apartment_world.merge_world_at_pose(
         milk_world,
         HomogeneousTransformationMatrix.from_xyz_rpy(
-            2.37, 2, 1.05, reference_frame=apartment_world.root
+            2.37,
+            2,
+            resting_height(
+                body=milk_world.root,
+                surface=apartment_world.get_body_by_name("island_countertop"),
+            ),
+            reference_frame=apartment_world.root,
         ),
     )
     apartment_world.merge_world_at_pose(

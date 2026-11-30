@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from cramph.node import StatechartNode
 from coraplex.plans.contracts import (
     BecomesFalse,
+    BecomesTrue,
     Effect,
     Fact,
     FactStaysTrue,
@@ -13,6 +14,7 @@ from coraplex.plans.contracts import (
 )
 from coraplex.robot_plans.actions.base import SequentialAction
 from coraplex.robot_plans.holding import Holding
+from coraplex.robot_plans.supported import Supported
 from cramph.composites import Parallel
 from coraplex.robot_plans.mixins import (
     GraspPoseSequence,
@@ -196,7 +198,10 @@ class PlaceAction(
 
     @property
     def effects(self) -> list[Effect]:
-        return [BecomesFalse(fact=self._holding_the_object)]
+        return [
+            BecomesFalse(fact=self._holding_the_object),
+            BecomesTrue(fact=Supported(body=self.object_designator.root)),
+        ]
 
     def on_start(self) -> None:
         """

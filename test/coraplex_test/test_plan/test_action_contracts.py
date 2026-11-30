@@ -34,6 +34,7 @@ from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.contracts import UsesHeldTool
 from coraplex.robot_plans.exceptions import HoldingNeedsAContext
 from coraplex.robot_plans.holding import ContactOnEveryFinger, Holding
+from coraplex.robot_plans.supported import Supported
 from cramph.composites import Parallel, Sequence
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
@@ -250,6 +251,38 @@ def test_holding_is_only_decided_in_a_context(pr2_apartment_context):
         holding()
 
 
+# %% resting on something
+
+
+def test_the_milk_on_the_counter_is_supported(pr2_apartment_context):
+    """
+    The milk stands on the counter, which holds it up.
+    """
+    world, _, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+
+    assert Supported(body=milk.root)()
+
+
+def test_the_milk_picked_up_is_not_supported(pr2_apartment_context):
+    """
+    The fingers hold the milk from its sides, which does not hold it up the way the
+    counter did.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    run_plan(
+        in_front_of_the_counter(
+            robot=robot,
+            world=world,
+            action=PickUpAction(grasp=grasp, arm=robot.right_arm),
+        ),
+        extensions,
+    )
+
+    assert not Supported(body=milk.root)()
+
+
 # %% checking contracts while a plan runs
 
 
@@ -313,6 +346,30 @@ def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
     assert not ContactOnEveryFinger().is_holding(
         fact=Holding(end_effector=arm.end_effector, body=milk.root)
     )
+
+
+def test_a_place_in_the_air_does_not_achieve_its_effect(pr2_apartment_context):
+    """
+    A place above the counter lets go of the milk where nothing holds it up, which the
+    place itself does not notice.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    plan = picking_up_then(
+        robot=robot,
+        world=world,
+        grasp=grasp,
+        then=PlaceAction(
+            arm=robot.right_arm,
+            object_designator=milk,
+            target_location=moved_pose(pose=milk.root.global_pose, along_z=0.2),
+        ),
+    )
+
+    with pytest.raises(EffectNotAchieved) as raised:
+        run_plan(plan, [*extensions, ContractChecking()])
+
+    assert raised.value.effect.fact == Supported(body=milk.root)
 
 
 # %% the history of facts

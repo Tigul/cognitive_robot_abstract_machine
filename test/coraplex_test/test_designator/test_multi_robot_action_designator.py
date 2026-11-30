@@ -158,6 +158,7 @@ from ..conftest import (
     right_or_only_arm,
 )
 from ..world_snapshot import WorldSnapshot
+from ...resting_poses import resting_height
 from ...plan_running import (
     context_of,
     expand,
@@ -821,12 +822,16 @@ def test_transport_open_container(multiple_robot_apartment_context, rclpy_node):
 
     if isinstance(robot, HSRB):
         return
+    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    on_the_table = resting_height(
+        body=spoon.root, surface=world.get_body_by_name("table_area_main")
+    )
     target_pose = Pose.from_xyz_rpy(
-        5.1, 3.25, 0.75, yaw=1.57, reference_frame=world.root
+        5.1, 3.25, on_the_table, yaw=1.57, reference_frame=world.root
     )
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
     description = TransportAction.from_graspable_by_closest_grasps(
-        world.get_semantic_annotations_by_type(Spoon)[0],
+        spoon,
         target_pose,
         right_or_only_arm(robot),
         context_of(extensions),
