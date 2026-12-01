@@ -235,11 +235,11 @@ items:
 
   - id: synchronizer-ros-base
     title: "A generic ROS synchronizer in krrood_synchronization, with the world synchronizer on it"
-    branch: null
-    pull_request_number: null
+    branch: statechart-sync/synchronizer-ros-base
+    pull_request_number: 1107
     track: synchronizer
     depends_on: [stream-bookkeeping-in-krrood]
-    status: not started
+    status: in_progress
     notes: >
       Split off statechart-synchronizer 2026-11-30 (user). A ROS sub-package
       of krrood_synchronization: one long-lived topic connection per process
@@ -260,6 +260,10 @@ items:
       sub-package holds a topic connection (with SynchronizerNotConnectedError)
       and a synchronizer base whose abstract points are origin, publication
       turn and handling a received message.
+      2026-12-01: draft PR #1107 (api-break, new-feature). TopicSynchronizer
+      keeps the transport (no connection class until it is shared); sdt
+      Synchronizer kept as the world part on top. Next: user discusses the
+      api-break with the semantic digital twin code owners.
 
   - id: statechart-synchronizer
     title: "A statechart synchronizer: Giskard publishes, the client follows"
