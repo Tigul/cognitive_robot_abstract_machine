@@ -1,0 +1,9 @@
+## statechart-sync/statechart-synchronizer: Giskard publishes the motion statechart on a topic, the client follows
+Branch from statechart-sync/statechart-stream 2acaba53d6 (stacked on Tigul#21, which stacks on cram2#1107), main checkout. Plan item statechart-synchronizer.
+2026-12-01, user decisions: child choices keep the ChildChoiceMessage side topic (Giskard marks the block applying a choice as received; client-published blocks and applying between ticks wait for giskard-and-executor-as-peers; my review reply on #21 overpromised this). The inspector keeps reading the feedback, so the feedback keeps STATECHART/CHANGE_BLOCKS/NODE_STATES/GOAL_ID for it and #1057's stopgaps stay until the inspector moves.
+Plan:
+1. krrood_synchronization.ros: extract TopicConnection (publisher, subscriber, discovery wait, lost-message warning, divergence handling for a given receiver) from TopicSynchronizer, which builds on it unchanged for sdt.
+2. cramph (ROS-free): start_synchronizing drops held-back updates of the previous statechart; holding_updates_back() context; wait_until_caught_up_with(position, timeout) -> bool.
+3. cramph.ros (new, soft ROS dependency): StatechartTopic (one connection, hands updates to the synchronizer of the statechart they name), StatechartSynchronizerOnTopic.
+4. giskardpy: Giskard's synchronizer as executor extension (required: its world synchronizer), final changes published before the result; feedback and result name the statechart position; ChildSentByClient marks the choice block received; client executor follows the topic (no NodeStatesReceiver), answers choices once caught up and with updates held back, waits for the result's position (timeout -> error; aborted goals do not wait-raise).
+5. Tests first; docs; draft PR on the fork with base statechart-sync/statechart-stream.
