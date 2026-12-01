@@ -286,11 +286,11 @@ items:
 
   - id: statechart-synchronizer
     title: "A statechart synchronizer: Giskard publishes, the client follows"
-    branch: null
+    branch: statechart-sync/statechart-synchronizer
     pull_request_number: null
     track: synchronizer
     depends_on: [statechart-stream]
-    status: not started
+    status: in review
     notes: >
       The ROS Synchronizer depends on the world at four points only: the
       lock, the deserialization kwargs, the publication order and the origin
@@ -333,6 +333,13 @@ items:
       failed modify() block was never sent, must not publish states of the
       nodes that block added. #1057 reports no node at all; the synchronizer
       should report only the nodes covered by what it sent.
+      2026-12-01 (user): child choices keep the side topic (Giskard marks the
+      taking block received); the inspector keeps reading the feedback, which
+      keeps STATECHART/CHANGE_BLOCKS/NODE_STATES/GOAL_ID and #1057's stopgaps
+      until the inspector moves (peers step). Draft Tigul#22 (stacked on
+      Tigul#21): TopicConnection in krrood_synchronization.ros, cramph.ros
+      StatechartTopic + StatechartSynchronizerOnTopic, Giskard publishes, the
+      client follows and waits for the result's STATECHART_POSITION.
 
   - id: giskard-and-executor-as-peers
     title: "Giskard and the plan executor synchronize as peers"
