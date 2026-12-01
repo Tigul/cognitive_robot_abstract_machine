@@ -1,9 +1,9 @@
 ## Plan
-- PassageClear (GiskardTickedNode, EndedByOwner) in giskardpy monitors/sensor_monitors.py, stacked on lidar-readings (#23).
-- Tests first in test_motion_statechart/test_sensor_monitors.py on main's keyword-only cramph API.
+- PassageClear (GiskardTickedNode, EndedByOwner) in giskardpy monitors/sensor_monitors.py, stacked on lidar-readings (#23, promoted to cram2).
 
 ## Done
-- Branch passage-clear-monitor, draft PR Tigul#25 onto lidar-readings.
+- Ported at 56edb9fc8e with tests on main's keyword-only cramph API, plus a JSON round-trip case.
+- test_sensor_monitors, test_node_json_round_trips, test_keyword_only_constructors, test_orm pass.
 
 ## Next
-- Port tests, then the monitor; run giskardpy monitor tests.
+- Fork review; promote once #23 lands upstream.
