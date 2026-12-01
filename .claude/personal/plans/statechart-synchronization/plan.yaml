@@ -290,7 +290,7 @@ items:
     pull_request_number: null
     track: synchronizer
     depends_on: [statechart-stream]
-    status: in review
+    status: in_progress
     notes: >
       The ROS Synchronizer depends on the world at four points only: the
       lock, the deserialization kwargs, the publication order and the origin
