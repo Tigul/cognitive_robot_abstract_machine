@@ -239,7 +239,7 @@ items:
     pull_request_number: 1107
     track: synchronizer
     depends_on: [stream-bookkeeping-in-krrood]
-    status: in_progress
+    status: done
     notes: >
       Split off statechart-synchronizer 2026-11-30 (user). A ROS sub-package
       of krrood_synchronization: one long-lived topic connection per process
@@ -264,11 +264,12 @@ items:
       keeps the transport (no connection class until it is shared); sdt
       Synchronizer kept as the world part on top. Next: user discusses the
       api-break with the semantic digital twin code owners.
+      2026-12-01: merged into cram2 main.
 
   - id: statechart-stream
     title: "The ROS-free statechart stream: a publisher of made blocks and changed states, a follower"
     branch: statechart-sync/statechart-stream
-    pull_request_number: null  # draft Tigul#21 on the fork, stacked on #1107
+    pull_request_number: 1121  # first reviewed on the fork as Tigul#21
     track: synchronizer
     depends_on: [synchronizer-ros-base, statechart-modification-records, id-keyed-state-updates]
     status: in_progress
@@ -283,6 +284,8 @@ items:
       statechart publisher (executor extension: after compile, tick, run)
       and a follower that applies updates on arrival. A ticking copy that
       receives (buffer between ticks) waits for giskard-and-executor-as-peers.
+      2026-12-01 (user): goes on cram2 alone; draft #1121 against main
+      (api-break, new-feature) after merging main 9f5289e6f1.
 
   - id: statechart-synchronizer
     title: "A statechart synchronizer: Giskard publishes, the client follows"
@@ -340,6 +343,8 @@ items:
       Tigul#21): TopicConnection in krrood_synchronization.ros, cramph.ros
       StatechartTopic + StatechartSynchronizerOnTopic, Giskard publishes, the
       client follows and waits for the result's STATECHART_POSITION.
+      2026-12-01 (user): stays on the fork until #1121 merges, then goes to
+      cram2 against main.
 
   - id: giskard-and-executor-as-peers
     title: "Giskard and the plan executor synchronize as peers"

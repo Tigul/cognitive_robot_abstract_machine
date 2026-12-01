@@ -10,3 +10,4 @@ Tests: krrood_synchronization_test 39; sdt test_ros 351 passed/1 skipped, 3 fail
 2026-12-01, user: remove message_type. Done in 0e65711812 (Synchronizer, ModelReloadSynchronizer, WorldSynchronizer). Merged cram2/main d15a52dbbc as 7729386684, ORM regenerated, pushed. krrood_synchronization_test 39, sdt test_ros 354 passed/1 skipped. Description updated (break table row, tests). giskardpy/robokudo not rerun after the merge.
 The statechart PR extracts the connection class and adds required_positions.
 Next: user discusses the api-break with the semantic digital twin code owners or in Cramgineers before requesting review. Mark ready only when told.
+2026-12-01: merged into cram2 main.
