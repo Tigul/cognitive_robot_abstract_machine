@@ -45,11 +45,12 @@ tracks:
 items:
 - id: lidar-readings
   title: Query lidar hit points and distances, and show readings in RViz
-  branch: null
-  pull_request_number: null
+  branch: lidar-readings
+  pull_request_number: 23
   track: semdt-framework
+  session: local Claude Code session 9e1e4e5b-2f4a-43eb-87ed-7864e3e8e260
   depends_on: []
-  status: not started
+  status: in progress
   recommended_model: sonnet
   notes: 'LidarReading.root_P_hit_points and distances_to_segment, has_reading on the lidar
     sensor and its ROS adapter, LidarVisualizationMarkerPublisher. The laser scan converter
