@@ -54,8 +54,9 @@ items:
   recommended_model: sonnet
   notes: 'LidarReading.root_P_hit_points and distances_to_segment, has_reading on the lidar
     sensor and its ROS adapter, LidarVisualizationMarkerPublisher. The laser scan converter
-    turning out-of-range values into inf is a bug fix: split it into its own PR with the bug
-    label if it stands alone.
+    turning out-of-range values into inf is split into bug-fix PR Tigul#24 (branch
+    fix/laser-scan-out-of-range). Also: the simulated lidar ignores its own robot;
+    get_lidar_reading takes lidar by keyword.
 
     '
 - id: ros-sync-fixes
