@@ -103,12 +103,13 @@ items:
     '
 - id: passage-clear-monitor
   title: Monitor that a doorway is clear with the lidar
-  branch: null
-  pull_request_number: null
+  branch: passage-clear-monitor
+  pull_request_number: 25
   track: motion-framework
+  session: local Claude Code session 9e1e4e5b-2f4a-43eb-87ed-7864e3e8e260
   depends_on:
   - lidar-readings
-  status: not started
+  status: in progress
   recommended_model: sonnet
   notes: 'PassageClear in sensor_monitors.py: stays clear once seen clear while driving through.
     Uses LidarReading.distances_to_segment. Tests: test_sensor_monitors.
