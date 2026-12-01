@@ -265,12 +265,31 @@ items:
       Synchronizer kept as the world part on top. Next: user discusses the
       api-break with the semantic digital twin code owners.
 
+  - id: statechart-stream
+    title: "The ROS-free statechart stream: a publisher of made blocks and changed states, a follower"
+    branch: statechart-sync/statechart-stream
+    pull_request_number: null
+    track: synchronizer
+    depends_on: [synchronizer-ros-base, statechart-modification-records, id-keyed-state-updates]
+    status: in_progress
+    notes: >
+      Split off statechart-synchronizer 2026-12-01 (user: two stacked PRs,
+      stacked on #1107). No ROS, tested with an in-memory transport:
+      Statechart.statechart_id (document, structure copies); change blocks
+      record made vs received (D9); StatechartUpdate (optional block
+      structure copy, optional node states); Message.required_positions,
+      a participant that publishes and receives (contained positions, caught
+      up with) and held-back messages in krrood_synchronization; a cramph
+      statechart publisher (executor extension: after compile, tick, run)
+      and a follower that applies updates on arrival. A ticking copy that
+      receives (buffer between ticks) waits for giskard-and-executor-as-peers.
+
   - id: statechart-synchronizer
     title: "A statechart synchronizer: Giskard publishes, the client follows"
     branch: null
     pull_request_number: null
     track: synchronizer
-    depends_on: [synchronizer-ros-base, statechart-modification-records, id-keyed-state-updates]
+    depends_on: [statechart-stream]
     status: not started
     notes: >
       The ROS Synchronizer depends on the world at four points only: the
