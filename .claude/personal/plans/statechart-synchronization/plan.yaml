@@ -268,7 +268,7 @@ items:
   - id: statechart-stream
     title: "The ROS-free statechart stream: a publisher of made blocks and changed states, a follower"
     branch: statechart-sync/statechart-stream
-    pull_request_number: null
+    pull_request_number: null  # draft Tigul#21 on the fork, stacked on #1107
     track: synchronizer
     depends_on: [synchronizer-ros-base, statechart-modification-records, id-keyed-state-updates]
     status: in_progress
