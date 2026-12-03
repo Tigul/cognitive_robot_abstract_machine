@@ -10,9 +10,14 @@ copy.
 from __future__ import annotations
 
 import threading
+import time
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from uuid import UUID
+
+from typing_extensions import Iterator
 
 from cramph.exceptions import NoStatechartSynchronizedError
 from cramph.executor import Executor, StatechartExecutor, TickingExecutorExtension
@@ -21,6 +26,8 @@ from cramph.reported_statechart import ReportedNodeStates
 from cramph.statechart import Statechart
 from cramph.statechart_changes import StatechartChangeBlock
 from krrood.adapters.json_serializer import from_json
+from krrood.exceptions import DataclassException
+from krrood_synchronization.exceptions import DivergedFromPublisherError
 from krrood_synchronization.messages import (
     Message,
     MessageOrigin,
@@ -30,6 +37,7 @@ from krrood_synchronization.messages import (
 )
 from krrood_synchronization.stream_participants import (
     HeldBackMessages,
+    ReceivingParticipant,
     StreamParticipant,
 )
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
@@ -74,11 +82,11 @@ class StatechartUpdate(Message):
 
 
 @dataclass(kw_only=True)
-class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
+class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC):
     """
-    Keeps one copy of a statechart in step with the other copies: publishes what the
-    copy changed once compiled, after every tick and when a run stops, and applies each
-    update of the other copies once the process caught up with what it requires.
+    Keeps a copy of a statechart in step with its other copies: publishes what the copy
+    changed when compiled, ticked or stopped, and applies only the updates of the other
+    copies, each once the process caught up with what it requires.
 
     .. warning:: Updates are applied as they arrive, also while the copy ticks, so only
         a copy that is not executed may receive updates yet.
@@ -113,6 +121,12 @@ class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
     first are published.
     """
 
+    update_poll_interval: timedelta = timedelta(seconds=0.01)
+    """
+    The time between two looks at whether the copy caught up, see
+    :meth:`wait_for_update`.
+    """
+
     _sequence_numbers_of_earlier_statecharts: dict[UUID, int] = field(
         default_factory=dict, init=False, repr=False
     )
@@ -135,8 +149,15 @@ class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
 
     def __post_init__(self) -> None:
         """
-        Holds the updates back until this copy and the :attr:`required_participants`
-        caught up with what they require.
+        Holds nothing back yet, see :meth:`_drop_held_back_messages`.
+        """
+        self._drop_held_back_messages()
+
+    def _drop_held_back_messages(self) -> None:
+        """
+        Hold the updates received from now on back until this copy and the
+        :attr:`required_participants` caught up with what they require, and drop those
+        held back so far.
         """
         self._held_back_messages = HeldBackMessages(
             participants=[self, *self.required_participants]
@@ -144,13 +165,13 @@ class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
 
     def start_synchronizing(self, *, statechart: Statechart) -> None:
         """
-        Keep `statechart` in step from now on, in the stream of its id, after the blocks
-        it holds now, which are left to the document it was handed over in.
+        Keep `statechart` in step from now on, after the blocks it holds now, which are
+        left to the document it was handed over in.
 
-        A statechart whose id was kept in step before continues that stream, so that a
-        copy which followed an earlier run follows this one too.
+        It continues the stream of its id where an earlier run left it, and drops the
+        updates held back for the previous statechart.
         """
-        with self._publication_lock:
+        with self._publication_lock, self._application_lock:
             if self.statechart is not None:
                 self._sequence_numbers_of_earlier_statecharts[
                     self.statechart.statechart_id
@@ -165,6 +186,7 @@ class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
                 statechart.structure_change_recorder.change_blocks
             )
             self.published_node_states = None
+            self._drop_held_back_messages()
 
     @property
     def origin(self) -> MessageOrigin:
@@ -277,13 +299,6 @@ class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
     # %% applying the updates of the other copies
 
     def receive(self, *, received: ReceivedMessage) -> None:
-        """
-        Apply `received` once the process caught up with what it requires, and every
-        update held back that it no longer waits for.
-
-        An update of another statechart, or one arriving before a statechart is kept in
-        step, is ignored.
-        """
         if (
             self.statechart is None
             or received.position.origin.model_id != self.statechart.statechart_id
@@ -292,26 +307,76 @@ class StatechartSynchronizer(StreamParticipant, TickingExecutorExtension, ABC):
         self._held_back_messages.hold(received=received)
         self.apply_ready_messages()
 
+    @contextmanager
+    def holding_updates_back(self) -> Iterator[None]:
+        """
+        Apply no update to the copy within this block, so that the copy can be changed
+        meanwhile; an update received meanwhile is applied once the block ends.
+        """
+        with self._application_lock:
+            yield
+
+    def wait_for_update(self, *, position: StreamPosition, timeout: timedelta) -> bool:
+        """
+        Wait until this copy applied the update published at `position` and those before
+        it, applying the updates held back as the process catches up with what they
+        require.
+
+        :return: Whether they were applied before `timeout` passed and while no update
+            of the publisher of `position` failed to apply.
+        """
+        deadline = time.monotonic() + timeout.total_seconds()
+        while True:
+            self.apply_ready_messages()
+            if self.has_caught_up_with(position=position):
+                return True
+            if (
+                self.divergence_from(publisher=position.origin) is not None
+                or time.monotonic() >= deadline
+            ):
+                return False
+            time.sleep(self.update_poll_interval.total_seconds())
+
     def apply_ready_messages(self) -> None:
         """
         Apply the updates held back whose required positions the process caught up with,
         in the order they arrived, leaving out those this copy already contains.
 
-        :raises ReportedNodeNotInStatechartError: If an update reports the states of a
-            node the copy does not hold.
+        An update that cannot be applied, such as one reporting the states of a node the
+        copy does not hold, is recorded as a divergence from its publisher, see
+        :meth:`record_divergence`, and the updates behind it are still applied.
         """
         with self._application_lock:
-            for received in self._held_back_messages.release_ready_messages():
+            while (
+                received := self._held_back_messages.release_next_ready_message()
+            ) is not None:
                 if self.has_caught_up_with(position=received.position):
                     continue
-                update = from_json(
-                    received.content,
-                    **WorldEntityWithIDKwargsTracker.from_world(
-                        self.statechart.context.world
-                    ).create_kwargs(),
-                    **DeserializedNodeTracker.from_statechart(
-                        statechart=self.statechart
-                    ).create_kwargs(),
+                self._apply_or_record_divergence(received=received)
+
+    def _apply_or_record_divergence(self, *, received: ReceivedMessage) -> None:
+        """
+        Apply `received` to the copy, or record it as a divergence from its publisher if
+        it cannot be applied.
+
+        .. warning:: An update that fails part-way stays applied as far as it got.
+        """
+        try:
+            update = from_json(
+                received.content,
+                **WorldEntityWithIDKwargsTracker.from_world(
+                    self.statechart.context.world
+                ).create_kwargs(),
+                **DeserializedNodeTracker.from_statechart(
+                    statechart=self.statechart
+                ).create_kwargs(),
+            )
+            update.apply(statechart=self.statechart)
+        except DataclassException as error:
+            self.record_divergence(
+                divergence=DivergedFromPublisherError(
+                    position=received.position, raised_from=error
                 )
-                update.apply(statechart=self.statechart)
-                self.record_applied(position=received.position)
+            )
+            return
+        self.record_applied(position=received.position)
