@@ -276,7 +276,7 @@ class NodeRemoval(ChangeOfNode):
         return ChangeApplicationOrder.NODE_REMOVAL_OR_REQUEST
 
     def apply(self, *, statechart: Statechart) -> None:
-        statechart.remove_node(node=self.node)
+        statechart._remove_node(node=self.node)
 
 
 @dataclass(kw_only=True)
@@ -377,9 +377,7 @@ class ChildrenChange(ChangeNamingChildren):
         return ChangeApplicationOrder.CHILDREN_CHANGE
 
     def apply(self, *, statechart: Statechart) -> None:
-        self.node.set_children(children=self.children)
-        for child in self.children:
-            child.parent_node = self.node
+        self.node._hold_children_of_owner(children=self.children)
 
 
 @dataclass(kw_only=True)
@@ -622,6 +620,12 @@ class StatechartChangeBlock(SubclassJSONSerializer):
     order they were recorded in.
     """
 
+    was_received: bool = field(default=False, init=False)
+    """
+    Whether the statechart received these changes from another copy of it rather than
+    made them, so that only the copy that made them publishes them.
+    """
+
     _structure_counterparts: StructureCounterparts | None = field(
         default=None, init=False, repr=False
     )
@@ -636,12 +640,20 @@ class StatechartChangeBlock(SubclassJSONSerializer):
         Makes the same changes to `statechart`, in one
         :meth:`~cramph.statechart.Statechart.modify` block, without expanding any node.
 
+        The block the changes close into on `statechart` :attr:`was_received`, unless a
+        :meth:`~cramph.statechart.Statechart.modify` block open around this call takes
+        them in with changes of its own.
+
         :param statechart: A statechart holding the same nodes as the one the changes
             were made to, before they were made.
         """
+        change_blocks = statechart.structure_change_recorder.change_blocks
+        block_count = len(change_blocks)
         with statechart.modify():
             for change in self.changes:
                 change.apply(statechart=statechart)
+        for received_block in change_blocks[block_count:]:
+            received_block.was_received = True
 
     def create_structure_copy(self) -> StatechartChangeBlock:
         """
@@ -745,6 +757,16 @@ class StructureChangeRecorderInStatechart(StructureChangeRecorder):
         self.recorded_change_count += 1
         self.recorded_changes.append(change)
         self._close_change_block_outside_modify()
+
+    def has_joined_since_latest_block(self, *, node: StatechartNode) -> bool:
+        """
+        :return: Whether `node` joined :attr:`statechart` since the latest block closed,
+            so that its joining is still open.
+        """
+        return any(
+            isinstance(change, NodeAddition) and change.node is node
+            for change in self.recorded_changes
+        )
 
     def _record_changed_children(self, *, node: CompositeNode) -> None:
         self._record_pending_change(pending=PendingChildrenChange(node=node))
