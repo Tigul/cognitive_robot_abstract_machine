@@ -11,3 +11,7 @@ Plan:
 Tests: krrood_synchronization_test 51; cramph_test 1007/2; sdt test_ros 354/1; giskardpy test_ros2_stuff 378/1 (incl. integration); giskardpy motion statechart+executor+orm 624/3; coraplex test_plan+failure handling 286/3.
 Next: user reviews; discuss api-breaks (giskardpy constructors, client behaviour, TopicSynchronizer) with giskardpy/cramph/sdt code owners or Cramgineers. Retarget stack as #1107 and #21 merge. Later (peers step): client-published blocks, apply between ticks, inspector on the topic (then drop feedback payload and #1057 stopgaps), abort-reason bug.
 2026-12-01, user: stays on the fork until cram2#1121 (the stream PR) merges; then merge main, retarget to cram2 main.
+2026-12-03, user review on Tigul#22 (3 threads), answered, none resolved, waiting for the user:
+- statechart_topic.py:33 (fields not statechart-specific?): proposed moving the dispatch by model id into a generic shared connection in krrood_synchronization.ros; world doesn't need it (one synchronizer per topic, world copies have random ids).
+- statechart_stream.py:305 (naming): proposed wait_for_update; client _holds_reported_changes, _wait_for_statechart_update; has_caught_up_with (on #1121) optionally holds_position.
+- topic_connection.py:201 (better exception?): no narrower common base; DataclassException is #973's line (e3575c303a); offered a translated UpdateNotApplicableError or per-receiver exception types, recommended keeping.
