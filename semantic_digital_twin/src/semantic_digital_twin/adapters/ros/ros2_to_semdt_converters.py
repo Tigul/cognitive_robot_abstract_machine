@@ -324,8 +324,16 @@ class MeshMarkerToSemDTConverter(Ros2ToSemDTConverter[Marker, Mesh]):
         return result
 
 
-@dataclass
+@dataclass(kw_only=True)
 class LaserScanToSemDTConverter(Ros2ToSemDTConverter[LaserScan, LidarReading]):
+    """
+    Converts a laser scan into a lidar reading in the frame the scan names.
+
+    A beam whose range is NaN or lies outside ``range_min`` and ``range_max`` measured
+    nothing, so it hit nothing and measures ``math.inf``, as
+    :attr:`~semantic_digital_twin.datastructures.lidar_reading.LidarReading.ranges` says.
+    """
+
     @classmethod
     def convert(cls, data: LaserScan, world: World) -> LidarReading:
         root = world.get_kinematic_structure_entity_by_name(data.header.frame_id)
@@ -341,8 +349,10 @@ class LaserScanToSemDTConverter(Ros2ToSemDTConverter[LaserScan, LidarReading]):
                 beam_count=scan_pattern.beam_count,
                 range_count=len(data.ranges),
             )
+        ranges = np.asarray(data.ranges, dtype=float)
+        measured = (ranges >= data.range_min) & (ranges <= data.range_max)
         return LidarReading(
             reference_frame=root,
             scan_pattern=scan_pattern,
-            ranges=np.asarray(data.ranges, dtype=float),
+            ranges=np.where(measured, ranges, np.inf),
         )
