@@ -1,0 +1,122 @@
+{
+  "uid": "coraplex-plan-state",
+  "title": "Coraplex plan state",
+  "schemaVersion": 39,
+  "refresh": "1s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Plan",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 6},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT status->>'message' AS plan FROM (SELECT compound FROM attributes WHERE id = 'https://uri.etsi.org/ngsi-ld/default-context/planState' ORDER BY ts DESC LIMIT 1) AS latest, jsonb_array_elements(latest.compound->'status') AS status WHERE status->>'name' = 'plan'"
+        }
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^plan$/", "values": false},
+        "colorMode": "background",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "RUNNING": {"color": "blue"},
+                "SUCCEEDED": {"color": "green"},
+                "FAILED": {"color": "red"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Nodes",
+      "gridPos": {"x": 6, "y": 0, "w": 18, "h": 10},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT status->>'name' AS node, status->>'message' AS life_cycle_state, status->'values'->0->>'value' AS observation FROM (SELECT compound FROM attributes WHERE id = 'https://uri.etsi.org/ngsi-ld/default-context/planState' ORDER BY ts DESC LIMIT 1) AS latest, jsonb_array_elements(latest.compound->'status') AS status WHERE status->>'name' <> 'plan'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "NOT_STARTED": {"color": "text"},
+                "RUNNING": {"color": "blue"},
+                "PAUSED": {"color": "yellow"},
+                "SUCCEEDED": {"color": "green"},
+                "FAILED": {"color": "red"},
+                "INTERRUPTED": {"color": "orange"}
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "life_cycle_state"},
+            "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background"}}]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "state-timeline",
+      "title": "Life cycle states over time",
+      "gridPos": {"x": 0, "y": 10, "w": 24, "h": 14},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT history.ts AS time, status->>'name' AS node, status->>'message' AS state FROM attributes AS history, jsonb_array_elements(history.compound->'status') AS status WHERE history.id = 'https://uri.etsi.org/ngsi-ld/default-context/planState' AND $__timeFilter(history.ts) ORDER BY history.ts"
+        }
+      ],
+      "transformations": [
+        {"id": "partitionByValues", "options": {"fields": ["node"], "keepFields": false, "naming": {"asLabels": false}}}
+      ],
+      "options": {"showValue": "never", "mergeValues": true, "rowHeight": 0.8},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "NOT_STARTED": {"color": "text"},
+                "RUNNING": {"color": "blue"},
+                "PAUSED": {"color": "yellow"},
+                "SUCCEEDED": {"color": "green"},
+                "FAILED": {"color": "red"},
+                "INTERRUPTED": {"color": "orange"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

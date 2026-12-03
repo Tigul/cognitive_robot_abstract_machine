@@ -50,6 +50,22 @@ class DebuggingWithoutRosNode(DataclassException):
 
 
 @dataclass(kw_only=True)
+class PlanStatePublishingWithoutRosNode(DataclassException):
+    """
+    A plan executor is asked to publish the state of its plans without a ROS node to
+    publish through.
+    """
+
+    def error_message(self) -> str:
+        return "The plan state is to be published, but the executor has no ROS node."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Pass a ROS node to the executor, or leave out the plan state publishing."
+        )
+
+
+@dataclass(kw_only=True)
 class CannotMatchOnType(DataclassException):
     """
     Raised when a plan transformation is bound to a type that is neither a plan node nor

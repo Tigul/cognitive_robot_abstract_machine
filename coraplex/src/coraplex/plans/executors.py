@@ -8,6 +8,7 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import timedelta
+from enum import StrEnum
 
 from rclpy.node import Node
 from typing_extensions import TYPE_CHECKING, Self
@@ -82,6 +83,27 @@ logger = logging.getLogger(__name__)
 
 
 # %% executing a plan
+
+
+class PlanProgress(StrEnum):
+    """
+    How far the plan an executor compiled last got.
+    """
+
+    RUNNING = "RUNNING"
+    """
+    No plan node ended without succeeding, and not every one of them succeeded yet.
+    """
+
+    SUCCEEDED = "SUCCEEDED"
+    """
+    Every plan node succeeded.
+    """
+
+    FAILED = "FAILED"
+    """
+    A plan node ended without succeeding, so the plan no longer can succeed.
+    """
 
 
 @dataclass(kw_only=True)
@@ -386,6 +408,21 @@ class PlanExecutor(Executor, ABC):
             for plan_node in self.plan_nodes
         )
 
+    @property
+    def plan_progress(self) -> PlanProgress:
+        """
+        How far the plan compiled last got, read from the life cycle states of
+        :attr:`plan_nodes`.
+        """
+        if self._plan_failed():
+            return PlanProgress.FAILED
+        if all(
+            plan_node.life_cycle_state == LifeCycleValue.SUCCEEDED
+            for plan_node in self.plan_nodes
+        ):
+            return PlanProgress.SUCCEEDED
+        return PlanProgress.RUNNING
+
     def _failure_of_plan(self) -> PlanFailure | None:
         """
         :return: Why the plan failed: the :meth:`_candidate_shortage` that made it fail
@@ -533,14 +570,7 @@ class SimulatedPlanExecutor(PlanExecutor, StatechartExecutor, ABC):
         :return: Whether the statechart ended, every plan node succeeded or the plan
             failed.
         """
-        return (
-            self.statechart.is_ended()
-            or self._plan_failed()
-            or all(
-                plan_node.life_cycle_state == LifeCycleValue.SUCCEEDED
-                for plan_node in self.plan_nodes
-            )
-        )
+        return self.statechart.is_ended() or self.plan_progress != PlanProgress.RUNNING
 
 
 @dataclass(kw_only=True)

@@ -1,0 +1,19 @@
+{
+  "dds": {
+    "ddsmodule": {
+      "dds": {
+        "domain": 4,
+        "allowlist": [{"name": "rt/coraplex/plan_state"}]
+      }
+    },
+    "ngsild": {
+      "topics": {
+        "rt/coraplex/plan_state": {
+          "entityType": "RobotPlan",
+          "entityId": "urn:ngsi-ld:RobotPlan:coraplex",
+          "attribute": "planState"
+        }
+      }
+    }
+  }
+}

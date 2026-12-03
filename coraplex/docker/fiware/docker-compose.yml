@@ -1,0 +1,52 @@
+# A FIWARE stack showing the plan state coraplex publishes on /coraplex/plan_state
+# (see coraplex.plans.plan_state_publishing): Orion-LD bridges the ROS 2 topic into an
+# NGSI-LD entity, keeps its history in TimescaleDB (TRoE), and Grafana shows both.
+# Everything runs on the host network, so Orion-LD's DDS bridge discovers the ROS nodes.
+services:
+  mongo:
+    image: mongo:7.0
+    network_mode: host
+    command: --bind_ip 127.0.0.1 --port 27017
+
+  timescale:
+    image: timescale/timescaledb-postgis:latest-pg12
+    network_mode: host
+    command: -c listen_addresses=127.0.0.1
+    environment:
+      POSTGRES_USER: orion
+      POSTGRES_PASSWORD: orion
+
+  orion-ld:
+    image: quay.io/fiware/orion-ld:1.13.0
+    network_mode: host
+    ipc: host
+    depends_on: [mongo, timescale]
+    command: -dbhost 127.0.0.1 -mongocOnly -troe -wip dds
+    environment:
+      ORIONLD_TROE_HOST: 127.0.0.1
+      ORIONLD_TROE_USER: orion
+      ORIONLD_TROE_PWD: orion
+    volumes:
+      - ./orionld.json:/root/.orionld:ro
+
+  plan-state-type-announcer:
+    image: ros:kilted-ros-core
+    network_mode: host
+    ipc: host
+    depends_on: [orion-ld]
+    command: python3 /announce_plan_state_type.py
+    environment:
+      ROS_DOMAIN_ID: "4" # the domain in orionld.json
+    volumes:
+      - ./announce_plan_state_type.py:/announce_plan_state_type.py:ro
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    network_mode: host
+    depends_on: [timescale]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
