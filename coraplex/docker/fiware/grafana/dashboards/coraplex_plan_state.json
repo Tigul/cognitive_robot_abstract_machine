@@ -4,6 +4,11 @@
   "schemaVersion": 39,
   "refresh": "1s",
   "time": {"from": "now-15m", "to": "now"},
+  "templating": {
+    "list": [
+      {"type": "constant", "name": "ctx", "hide": 2, "query": "https://uri.etsi.org/ngsi-ld/default-context/", "description": "The prefix coraine stores the keys of the plan state under"}
+    ]
+  },
   "panels": [
     {
       "id": 1,
@@ -17,7 +22,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT status->>'message' AS plan FROM (SELECT compound FROM attributes WHERE id = 'https://uri.etsi.org/ngsi-ld/default-context/planState' ORDER BY ts DESC LIMIT 1) AS latest, jsonb_array_elements(latest.compound->'status') AS status WHERE status->>'name' = 'plan'"
+          "rawSql": "SELECT status->>'${ctx}message' AS plan FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' = 'plan'"
         }
       ],
       "options": {
@@ -53,7 +58,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT status->>'name' AS node, status->>'message' AS life_cycle_state, status->'values'->0->>'value' AS observation FROM (SELECT compound FROM attributes WHERE id = 'https://uri.etsi.org/ngsi-ld/default-context/planState' ORDER BY ts DESC LIMIT 1) AS latest, jsonb_array_elements(latest.compound->'status') AS status WHERE status->>'name' <> 'plan'"
+          "rawSql": "SELECT status->>'${ctx}name' AS node, status->>'${ctx}message' AS life_cycle_state, status->'values'->0->>'value' AS observation FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan'"
         }
       ],
       "fieldConfig": {
@@ -92,7 +97,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT history.ts AS time, status->>'name' AS node, status->>'message' AS state FROM attributes AS history, jsonb_array_elements(history.compound->'status') AS status WHERE history.id = 'https://uri.etsi.org/ngsi-ld/default-context/planState' AND $__timeFilter(history.ts) ORDER BY history.ts"
+          "rawSql": "SELECT history.modified_at AS time, status->>'${ctx}name' AS node, status->>'${ctx}message' AS state FROM troe_attrs AS history, jsonb_array_elements(history.v_compound->'status') AS status WHERE history.attr_name = '${ctx}planState' AND $__timeFilter(history.modified_at) ORDER BY history.modified_at"
         }
       ],
       "transformations": [

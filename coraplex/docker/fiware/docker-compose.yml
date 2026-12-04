@@ -1,42 +1,54 @@
 # A FIWARE stack showing the plan state coraplex publishes on /coraplex/plan_state
-# (see coraplex.plans.plan_state_publishing): Orion-LD bridges the ROS 2 topic into an
-# NGSI-LD entity, keeps its history in TimescaleDB (TRoE), and Grafana shows both.
-# Everything runs on the host network, so Orion-LD's DDS bridge discovers the ROS nodes.
+# (see coraplex.plans.plan_state_publishing): the ARISE context broker coraine bridges the
+# ROS 2 topic into an NGSI-LD entity, keeps its history in TimescaleDB, and Grafana shows both.
+# Everything runs on the host network, so the broker's DDS bridge discovers the ROS nodes.
 services:
-  mongo:
-    image: mongo:7.0
-    network_mode: host
-    command: --bind_ip 127.0.0.1 --port 27017
-
   timescale:
-    image: timescale/timescaledb-postgis:latest-pg12
+    image: timescale/timescaledb-ha:pg17
     network_mode: host
     command: -c listen_addresses=127.0.0.1
     environment:
       POSTGRES_USER: orion
       POSTGRES_PASSWORD: orion
 
-  orion-ld:
-    image: quay.io/fiware/orion-ld:1.13.0
+  coraine:
+    image: quay.io/seamware/coraine:0.7.0
     network_mode: host
     ipc: host
-    depends_on: [mongo, timescale]
-    command: -dbhost 127.0.0.1 -mongocOnly -troe -wip dds
-    environment:
-      ORIONLD_TROE_HOST: 127.0.0.1
-      ORIONLD_TROE_USER: orion
-      ORIONLD_TROE_PWD: orion
+    depends_on: [timescale]
+    command:
+      - --database
+      - corDB
+      - --dbDir
+      - /data
+      - --troe
+      - timescale
+      - --troeHost
+      - 127.0.0.1
+      - --troeUser
+      - orion
+      - --troePwd
+      - orion
+      - --troeConnectTimeout
+      - "30"
+      - --apiPlugins
+      - admin
+      - --bridges
+      - dds
+      - --bridgeConfig
+      - /opt/seamware/etc/dds.json
     volumes:
-      - ./orionld.json:/root/.orionld:ro
+      - ./dds.json:/opt/seamware/etc/dds.json:ro
+      - coraine_data:/data
 
   plan-state-type-announcer:
-    image: ros:kilted-ros-core
+    image: eprosima/vulcanexus:jazzy-core
     network_mode: host
     ipc: host
-    depends_on: [orion-ld]
+    depends_on: [coraine]
     command: python3 /announce_plan_state_type.py
     environment:
-      ROS_DOMAIN_ID: "4" # the domain in orionld.json
+      ROS_DOMAIN_ID: "4" # the domain in dds.json
     volumes:
       - ./announce_plan_state_type.py:/announce_plan_state_type.py:ro
 
@@ -50,3 +62,6 @@ services:
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  coraine_data:

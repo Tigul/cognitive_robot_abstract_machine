@@ -1,7 +1,7 @@
-# The history Orion-LD keeps of every entity (TRoE), read with SQL.
+# The history coraine keeps of every entity (TRoE), read with SQL.
 apiVersion: 1
 datasources:
-  - name: Orion-LD history
+  - name: coraine history
     uid: troe
     type: grafana-postgresql-datasource
     url: 127.0.0.1:5432
@@ -9,7 +9,7 @@ datasources:
     secureJsonData:
       password: orion
     jsonData:
-      database: orion
+      database: corh
       sslmode: disable
-      postgresVersion: 1200
+      postgresVersion: 1700
       timescaledb: true
