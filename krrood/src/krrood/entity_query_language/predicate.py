@@ -238,6 +238,10 @@ class SymbolicCallable(Symbol, Verbalizable, HasBoundValue, ABC):
     """
 
     def __new__(cls, **kwargs: Any) -> SymbolicCallable | InstantiatedVariable:
+        if not kwargs:
+            # Nothing is symbolic, and a copy or an unpickled instance is made this way
+            # before its fields are set.
+            return super().__new__(cls)
         all_kwargs = CallSignature.from_callable(callee=cls).bind_by_name(
             arguments=CallArguments(keyword=kwargs)
         )

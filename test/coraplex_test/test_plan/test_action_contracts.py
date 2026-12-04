@@ -6,17 +6,25 @@ the facts it changes, checked while candidates are tried.
 from __future__ import annotations
 
 import inspect
+from copy import deepcopy
 
 import pytest
 
 from coraplex.facts.base import Fact
 from coraplex.plans.contracts import (
+    AddEffect,
+    BecomesFalse,
+    BecomesTrue,
     ContractChecking,
+    ContractEdit,
+    MaintainFact,
+    RemoveEffect,
     FactHistory,
     FactStaysTrue,
     FactTimeline,
     TruthChange,
 )
+from coraplex.plans.exceptions import EffectNotInContract
 from coraplex.plans.failures import (
     EffectNotAchieved,
     FactBecameFalse,
@@ -51,7 +59,8 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 )
 from semantic_digital_twin.world_description.world_entity import Body
 
-from ...plan_running import run_plan
+from ...plan_running import run_plan, simulated_executor, statechart_of
+from ...statechart_json_round_trip import StatechartSentThroughJSON
 from ..conftest import expand
 from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
 
@@ -348,6 +357,22 @@ def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
     )
 
 
+def placing_in_the_air(
+    *, robot, milk: Milk, contract_edits: list[ContractEdit]
+) -> PlaceAction:
+    """
+    :param contract_edits: The changes made to the contract of the place.
+    :return: A place of `milk` with the right arm of `robot`, 20 cm above where the milk
+        stands now.
+    """
+    return PlaceAction(
+        arm=robot.right_arm,
+        object_designator=milk,
+        target_location=moved_pose(pose=milk.root.global_pose, along_z=0.2),
+        contract_edits=contract_edits,
+    )
+
+
 def test_a_place_in_the_air_does_not_achieve_its_effect(pr2_apartment_context):
     """
     A place above the counter lets go of the milk where nothing holds it up, which the
@@ -359,11 +384,7 @@ def test_a_place_in_the_air_does_not_achieve_its_effect(pr2_apartment_context):
         robot=robot,
         world=world,
         grasp=grasp,
-        then=PlaceAction(
-            arm=robot.right_arm,
-            object_designator=milk,
-            target_location=moved_pose(pose=milk.root.global_pose, along_z=0.2),
-        ),
+        then=placing_in_the_air(robot=robot, milk=milk, contract_edits=[]),
     )
 
     with pytest.raises(EffectNotAchieved) as raised:
@@ -666,6 +687,145 @@ def test_a_tool_action_needs_its_tool_held_when_it_starts(pr2_apartment_context)
         run_plan(mixing, [*extensions, ContractChecking()])
 
     assert raised.value.fact == mixing.tool_hold
+
+
+# %% editing the contract of one action
+
+
+def leaving_unsupported(*, milk: Milk) -> RemoveEffect:
+    """
+    :return: The edit dropping the effect of a place that the milk ends up supported.
+    """
+    return RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+
+
+def test_a_place_without_its_support_effect_succeeds_in_the_air(
+    pr2_apartment_context,
+):
+    """
+    A place that lets go of the milk above where it lands is not held to leaving it
+    supported.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    plan = picking_up_then(
+        robot=robot,
+        world=world,
+        grasp=grasp,
+        then=placing_in_the_air(
+            robot=robot, milk=milk, contract_edits=[leaving_unsupported(milk=milk)]
+        ),
+    )
+
+    run_plan(plan, [*extensions, ContractChecking()])
+
+    assert not Supported(body=milk.root)()
+
+
+def test_removing_an_effect_the_contract_does_not_state_raises(pr2_apartment_context):
+    """
+    An effect to remove has to be named exactly as the action states it, so a typo
+    cannot leave the contract unchanged unnoticed.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    not_stated = RemoveEffect(effect=BecomesFalse(fact=Supported(body=milk.root)))
+    place = placing_in_the_air(robot=robot, milk=milk, contract_edits=[not_stated])
+
+    with pytest.raises(EffectNotInContract) as raised:
+        _ = place.contract
+
+    assert raised.value.effect == not_stated.effect
+
+
+def test_an_added_effect_is_checked(pr2_apartment_context):
+    """
+    A pick up told to leave the milk supported fails, since it lifts the milk off the
+    counter.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    staying_supported = AddEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+    pick_up = PickUpAction(
+        grasp=grasp, arm=robot.right_arm, contract_edits=[staying_supported]
+    )
+
+    with pytest.raises(EffectNotAchieved) as raised:
+        run_plan(
+            in_front_of_the_counter(robot=robot, world=world, action=pick_up),
+            [*extensions, ContractChecking()],
+        )
+
+    assert raised.value.effect == staying_supported.effect
+
+
+def test_a_fact_added_as_maintained_fails_the_action_once_seen_false(
+    pr2_apartment_context,
+):
+    """
+    A pick up with the right hand told to keep the milk in the left one fails, since the
+    milk is out of the left hand's reach.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    held_by_the_left_hand = Holding(
+        end_effector=robot.left_arm.end_effector, body=milk.root
+    )
+    pick_up = PickUpAction(
+        grasp=grasp,
+        arm=robot.right_arm,
+        contract_edits=[MaintainFact(fact=held_by_the_left_hand)],
+    )
+
+    with pytest.raises(FactBecameFalse) as raised:
+        run_plan(
+            in_front_of_the_counter(robot=robot, world=world, action=pick_up),
+            extensions,
+        )
+
+    assert raised.value.fact == held_by_the_left_hand
+
+
+def test_an_action_tried_in_a_copy_of_the_world_keeps_its_contract_edits(
+    pr2_apartment_context,
+):
+    """
+    A trial builds the action anew from its parameters onto a copy of the world, so the
+    edits arrive referring to the copy.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    place = placing_in_the_air(
+        robot=robot, milk=milk, contract_edits=[leaving_unsupported(milk=milk)]
+    )
+    copied_world = deepcopy(world)
+
+    [edit] = place.rebound_to(copied_world).contract_edits
+
+    assert edit.effect.fact.body is copied_world.get_kinematic_structure_entity_by_id(
+        milk.root.id
+    )
+
+
+def test_an_action_is_sent_with_its_contract_edits(pr2_apartment_context):
+    """
+    A receiver checks the contract of the action it runs, so the edits have to arrive
+    with it.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    place = placing_in_the_air(
+        robot=robot, milk=milk, contract_edits=[leaving_unsupported(milk=milk)]
+    )
+    executor = simulated_executor(extensions)
+
+    received = StatechartSentThroughJSON.received_in(
+        statechart_of(executor, place), executor.context
+    ).received
+
+    assert received.get_node_by_index(index=place.index).contract_edits == [
+        leaving_unsupported(milk=milk)
+    ]
 
 
 # %% grounding against the contracts

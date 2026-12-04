@@ -6,10 +6,11 @@ facts it changes.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import krrood.symbolic_math.symbolic_math as sm
 from coraplex.facts.base import Fact, ObservableFact
+from coraplex.plans.exceptions import EffectNotInContract
 from coraplex.plans.failures import (
     EffectNotAchieved,
     FactBecameFalse,
@@ -74,6 +75,112 @@ class BecomesFalse(Effect):
 # %% the contract of an action
 
 
+@dataclass(kw_only=True)
+class Contract:
+    """
+    What must hold before an action starts, what it keeps true while it runs, and what
+    it changes.
+    """
+
+    world_preconditions: list[Fact] = field(default_factory=list)
+    """
+    The facts about the surroundings that must hold before the action starts.
+    """
+
+    robot_preconditions: list[Fact] = field(default_factory=list)
+    """
+    The facts about the robot that must hold before the action starts.
+    """
+
+    maintained_facts: list[ObservableFact] = field(default_factory=list)
+    """
+    The facts that must be true when the action starts and stay true for as long as it
+    runs.
+    """
+
+    effects: list[Effect] = field(default_factory=list)
+    """
+    The facts the action changes once it succeeded.
+    """
+
+
+# %% editing the contract of one action
+
+
+@dataclass(kw_only=True)
+class ContractEdit(ABC):
+    """
+    A change to the contract one action declares, such as a place that lets go of its
+    object above where it lands and so does not leave it supported.
+    """
+
+    @abstractmethod
+    def edit_contract(self, *, contract: Contract) -> Contract:
+        """
+        :param contract: The contract to change, which stays as it is.
+        :return: A copy of `contract` with this change made.
+        """
+
+
+@dataclass(kw_only=True)
+class RemoveEffect(ContractEdit):
+    """
+    Drops an effect from the contract, so it is no longer checked.
+    """
+
+    effect: Effect
+    """
+    The effect to drop, equal to one the contract states.
+    """
+
+    def edit_contract(self, *, contract: Contract) -> Contract:
+        """
+        :raises EffectNotInContract: If `contract` states no effect equal to
+            :attr:`effect`.
+        """
+        if self.effect not in contract.effects:
+            raise EffectNotInContract(effect=self.effect, contract=contract)
+        return replace(
+            contract,
+            effects=[effect for effect in contract.effects if effect != self.effect],
+        )
+
+
+@dataclass(kw_only=True)
+class AddEffect(ContractEdit):
+    """
+    Adds an effect to the contract, which is checked like those the action declares.
+    """
+
+    effect: Effect
+    """
+    The effect to add.
+    """
+
+    def edit_contract(self, *, contract: Contract) -> Contract:
+        return replace(contract, effects=[*contract.effects, self.effect])
+
+
+@dataclass(kw_only=True)
+class MaintainFact(ContractEdit):
+    """
+    Adds a fact the action has to keep true from its start to its end.
+    """
+
+    fact: ObservableFact
+    """
+    The fact to keep true.
+    """
+
+    def edit_contract(self, *, contract: Contract) -> Contract:
+        return replace(
+            contract, maintained_facts=[*contract.maintained_facts, self.fact]
+        )
+
+
+# %% actions with a contract
+
+
 @dataclass(eq=False, repr=False, kw_only=True)
 class HasContract(Action, ABC):
     """
@@ -85,44 +192,38 @@ class HasContract(Action, ABC):
     only where the context holds a :class:`ContractChecking`.
     """
 
-    @property
-    @abstractmethod
-    def world_preconditions(self) -> list[Fact]:
-        """
-        :return: The facts about the surroundings that must hold before the action
-            starts.
-        """
+    contract_edits: list[ContractEdit] = field(default_factory=list)
+    """
+    The changes made to the contract this action declares, in the order they are made.
+    """
 
     @property
     @abstractmethod
-    def robot_preconditions(self) -> list[Fact]:
+    def declared_contract(self) -> Contract:
         """
-        :return: The facts about the robot that must hold before the action starts.
-        """
-
-    @property
-    @abstractmethod
-    def maintained_facts(self) -> list[ObservableFact]:
-        """
-        :return: The facts that must be true when the action starts and stay true for as
-            long as it runs.
+        :return: The contract every action of this class declares for the parameters of
+            this one, before :attr:`contract_edits`.
         """
 
     @property
-    @abstractmethod
-    def effects(self) -> list[Effect]:
+    def contract(self) -> Contract:
         """
-        :return: The facts the action changes once it succeeded.
+        :return: The contract this action is held to: :attr:`declared_contract` with
+            each of :attr:`contract_edits` made in turn.
         """
+        contract = self.declared_contract
+        for contract_edit in self.contract_edits:
+            contract = contract_edit.edit_contract(contract=contract)
+        return contract
 
     def create_monitors(self) -> list[StatechartNode]:
         """
         Differs from :meth:`~coraplex.robot_plans.actions.base.Action.create_monitors`
-        in watching each of :attr:`maintained_facts`.
+        in watching each of the maintained facts of :attr:`contract`.
         """
         return [
             *super().create_monitors(),
-            *[FactStaysTrue(fact=fact) for fact in self.maintained_facts],
+            *[FactStaysTrue(fact=fact) for fact in self.contract.maintained_facts],
         ]
 
     def on_start(self) -> None:
@@ -240,10 +341,11 @@ class ContractChecking(ContextExtension):
         :raises PreconditionNotMet: If one of its preconditions or the facts it keeps
             true is not true.
         """
+        contract = action.contract
         for fact in [
-            *action.world_preconditions,
-            *action.robot_preconditions,
-            *action.maintained_facts,
+            *contract.world_preconditions,
+            *contract.robot_preconditions,
+            *contract.maintained_facts,
         ]:
             if not self._record_truth(
                 fact=fact, action=action, expected_truth=True, cause=None
@@ -255,7 +357,7 @@ class ContractChecking(ContextExtension):
         :param action: The action that succeeded.
         :raises EffectNotAchieved: If one of its effects was not achieved.
         """
-        for effect in action.effects:
+        for effect in action.contract.effects:
             if not self._record_truth(
                 fact=effect.fact,
                 action=action,

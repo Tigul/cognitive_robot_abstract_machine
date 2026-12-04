@@ -3,11 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from cramph.node import StatechartNode
-from coraplex.facts.base import Fact, ObservableFact
 from coraplex.plans.contracts import (
     BecomesFalse,
     BecomesTrue,
-    Effect,
+    Contract,
     FactStaysTrue,
     HasContract,
 )
@@ -183,24 +182,16 @@ class PlaceAction(
         )
 
     @property
-    def world_preconditions(self) -> list[Fact]:
-        return []
-
-    @property
-    def robot_preconditions(self) -> list[Fact]:
-        return [self._holding_the_object]
-
-    @property
-    def maintained_facts(self) -> list[ObservableFact]:
-        # the hold lasts only until the object is set down, see _keeping_hold
-        return []
-
-    @property
-    def effects(self) -> list[Effect]:
-        return [
-            BecomesFalse(fact=self._holding_the_object),
-            BecomesTrue(fact=Supported(body=self.object_designator.root)),
-        ]
+    def declared_contract(self) -> Contract:
+        # the hold lasts only until the object is set down, see _keeping_hold, so it is
+        # a precondition rather than a maintained fact
+        return Contract(
+            robot_preconditions=[self._holding_the_object],
+            effects=[
+                BecomesFalse(fact=self._holding_the_object),
+                BecomesTrue(fact=Supported(body=self.object_designator.root)),
+            ],
+        )
 
     def on_start(self) -> None:
         """

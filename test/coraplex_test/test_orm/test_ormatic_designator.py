@@ -11,6 +11,8 @@ from krrood.ormatic.data_access_objects.helper import (
 from sqlalchemy import select
 from krrood.ormatic.exceptions import QueryCannotBePersisted
 from coraplex.orm.ormatic_interface import *  # type: ignore
+from coraplex.facts.supported import Supported
+from coraplex.plans.contracts import BecomesTrue, RemoveEffect
 from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.actions.composite.transporting import (
     MoveAndPickUpAction,
@@ -18,6 +20,7 @@ from coraplex.robot_plans.actions.composite.transporting import (
     TransportAction,
 )
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from coraplex.robot_plans.actions.core.placing import PlaceAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from cramph.composites import Sequence
 from cramph.node import StatechartNode
@@ -169,3 +172,29 @@ def test_a_plan_whose_transport_still_holds_queries_cannot_be_stored(
         to_dao(transport)
 
     assert failure.value.query in (transport.pick_up, transport.place)
+
+
+# %% contract edits
+
+
+def test_an_action_is_read_back_with_its_contract_edits(
+    coraplex_testing_session, pr2_apartment_context
+) -> None:
+    """
+    A stored place that was not held to leaving the milk supported is read back with
+    that change to its contract.
+    """
+    world, robot_view, _ = pr2_apartment_context
+    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    place = PlaceAction(
+        arm=robot_view.right_arm,
+        object_designator=milk,
+        target_location=milk.root.global_pose,
+        contract_edits=[
+            RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+        ],
+    )
+
+    recreated_place = _stored_and_loaded(coraplex_testing_session, place)
+
+    assert recreated_place.contract_edits == place.contract_edits

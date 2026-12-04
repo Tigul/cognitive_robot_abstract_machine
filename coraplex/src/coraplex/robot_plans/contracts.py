@@ -8,12 +8,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from coraplex.facts.base import Fact, ObservableFact
-from coraplex.plans.contracts import (
-    BecomesTrue,
-    Effect,
-    HasContract,
-)
+from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.facts.holding import Holding
 from coraplex.robot_plans.mixins import HasGraspChoice
 
@@ -27,26 +22,17 @@ class TakesHold(HasContract, HasGraspChoice, ABC):
     """
 
     @property
-    def world_preconditions(self) -> list[Fact]:
-        return []
-
-    @property
-    def robot_preconditions(self) -> list[Fact]:
-        return []
-
-    @property
-    def maintained_facts(self) -> list[ObservableFact]:
-        return []
-
-    @property
-    def effects(self) -> list[Effect]:
-        return [
-            BecomesTrue(
-                fact=Holding(
-                    end_effector=self.arm.end_effector, body=self.grasp.graspable.root
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[
+                BecomesTrue(
+                    fact=Holding(
+                        end_effector=self.arm.end_effector,
+                        body=self.grasp.graspable.root,
+                    )
                 )
-            )
-        ]
+            ]
+        )
 
 
 # %% working with a held tool
@@ -66,19 +52,7 @@ class UsesHeldTool(HasContract, ABC):
         """
 
     @property
-    def world_preconditions(self) -> list[Fact]:
-        return []
-
-    @property
-    def robot_preconditions(self) -> list[Fact]:
-        return []
-
-    @property
-    def maintained_facts(self) -> list[ObservableFact]:
-        return [self.tool_hold]
-
-    @property
-    def effects(self) -> list[Effect]:
+    def declared_contract(self) -> Contract:
         # what working with a tool changes, such as mixed or poured contents, is not
-        # part of the world model
-        return []
+        # part of the world model, so it has no effects
+        return Contract(maintained_facts=[self.tool_hold])
