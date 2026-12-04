@@ -48,6 +48,7 @@ from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
 from cramph.world_modification_nodes import MoveBranch
 from krrood.entity_query_language.factories import a, variable_from
+from krrood.parametrization.parameterizer import UnderspecifiedParameters
 from krrood.utils import recursive_subclasses
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
@@ -826,6 +827,58 @@ def test_an_action_is_sent_with_its_contract_edits(pr2_apartment_context):
     assert received.get_node_by_index(index=place.index).contract_edits == [
         leaving_unsupported(milk=milk)
     ]
+
+
+def test_a_place_statement_hands_its_contract_edits_to_every_candidate(
+    pr2_apartment_context,
+):
+    """
+    Every trial of the statement checks the contract of its candidate, so a candidate
+    that lost the edit would fail its trial for leaving the milk in the air.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    place = a(PlaceAction)(
+        arm=robot.right_arm,
+        object_designator=milk,
+        target_location=variable_from(
+            [moved_pose(pose=milk.root.global_pose, along_z=0.2)]
+        ),
+        contract_edits=[leaving_unsupported(milk=milk)],
+    )
+    plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
+
+    run_plan(plan, [*extensions, ContractChecking()])
+
+    [placed] = [node for node in plan.descendants if isinstance(node, PlaceAction)]
+    assert placed.contract_edits == [leaving_unsupported(milk=milk)]
+
+
+def test_no_model_describes_the_contract_edits_of_a_statement(pr2_apartment_context):
+    """
+    A model chooses the parameters of an action, while the edits of its contract are
+    stated for each statement.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    held_by_the_left_hand = Holding(
+        end_effector=robot.left_arm.end_effector, body=milk.root
+    )
+
+    def placing(*, contract_edits: list[ContractEdit]) -> UnderspecifiedParameters:
+        return UnderspecifiedParameters(
+            statement=a(PlaceAction)(
+                arm=robot.right_arm,
+                object_designator=milk,
+                target_location=variable_from([milk.root.global_pose]),
+                contract_edits=contract_edits,
+            )
+        )
+
+    assert (
+        placing(contract_edits=[MaintainFact(fact=held_by_the_left_hand)]).variables
+        == placing(contract_edits=[]).variables
+    )
 
 
 # %% grounding against the contracts

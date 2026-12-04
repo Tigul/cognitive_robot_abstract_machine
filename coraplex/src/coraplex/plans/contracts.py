@@ -27,6 +27,7 @@ from cramph.node import (
 )
 from giskardpy.motion_statechart.graph_node import MotionStatechartNode
 from krrood.patterns.classproperty import classproperty
+from krrood.patterns.field_metadata import ParameterizationMetadata
 
 # %% effects
 
@@ -192,7 +193,10 @@ class HasContract(Action, ABC):
     only where the context holds a :class:`ContractChecking`.
     """
 
-    contract_edits: list[ContractEdit] = field(default_factory=list)
+    contract_edits: list[ContractEdit] = field(
+        default_factory=list,
+        metadata=ParameterizationMetadata(parameterize=False).as_dict(),
+    )
     """
     The changes made to the contract this action declares, in the order they are made.
     """

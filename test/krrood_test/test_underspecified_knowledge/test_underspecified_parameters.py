@@ -30,6 +30,7 @@ from ..dataset.example_classes import (
     EnumAction,
     ActionWithMissingAggregationsMixin,
 )
+from ..dataset.fields_no_model_describes import MoveThroughWaypoints
 from ..dataset.semantic_world_like_classes import Cabinet, Container, Body, Handle
 
 
@@ -160,6 +161,27 @@ def test_list_of_enum_field_produces_indexed_variables():
 
     assert "ListOfEnum.list_of_enum[0]" in parameters.variables
     assert "ListOfEnum.list_of_enum[1]" in parameters.variables
+
+
+# %% fields no model describes
+
+
+def test_a_field_no_model_describes_adds_no_variables():
+    target = KRROODPosition(x=1.0, y=2.0, z=3.0)
+    stating_the_waypoints = UnderspecifiedParameters(
+        statement=a(MoveThroughWaypoints)(
+            target=target, waypoints=[KRROODPosition(x=0.0, y=1.0, z=2.0)]
+        )
+    )
+    leaving_out_the_waypoints = UnderspecifiedParameters(
+        statement=a(MoveThroughWaypoints)(target=target)
+    )
+
+    assert stating_the_waypoints.variables == leaving_out_the_waypoints.variables
+    assert (
+        stating_the_waypoints.conditioning_assignments_from_literal_values
+        == leaving_out_the_waypoints.conditioning_assignments_from_literal_values
+    )
 
 
 # %% variable lookup by attribute

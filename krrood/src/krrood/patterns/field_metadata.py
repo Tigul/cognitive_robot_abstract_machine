@@ -59,3 +59,16 @@ class JSONMetadata(FieldMetadata):
     """
     Whether the field should be serialized to JSON.
     """
+
+
+@dataclass(kw_only=True)
+class ParameterizationMetadata(FieldMetadata):
+    """
+    How a parameterizer of an underspecified statement treats a field.
+    """
+
+    parameterize: bool = True
+    """
+    Whether a model of the class describes the field. A field no model describes keeps
+    the value a statement states, which no model is conditioned on.
+    """
