@@ -1,4 +1,3 @@
-lidar-readings	ra-fetch-upstream
 passage-clear-monitor	ra-fetch-upstream
 elevator-regions-and-levels	ra-fetch-upstream
 statechart-sync/stream-bookkeeping	statechart-synchronization

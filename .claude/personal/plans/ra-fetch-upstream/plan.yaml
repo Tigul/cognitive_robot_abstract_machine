@@ -43,22 +43,6 @@ tracks:
   name: Demos
   wave: maps-and-demos
 items:
-- id: lidar-readings
-  title: Query lidar hit points and distances, and show readings in RViz
-  branch: lidar-readings
-  pull_request_number: 23
-  track: semdt-framework
-  session: local Claude Code session 9e1e4e5b-2f4a-43eb-87ed-7864e3e8e260
-  depends_on: []
-  status: in progress
-  recommended_model: sonnet
-  notes: 'LidarReading.root_P_hit_points and distances_to_segment, has_reading on the lidar
-    sensor and its ROS adapter, LidarVisualizationMarkerPublisher. The laser scan converter
-    turning out-of-range values into inf is split into bug-fix PR Tigul#24 (branch
-    fix/laser-scan-out-of-range). Also: the simulated lidar ignores its own robot;
-    get_lidar_reading takes lidar by keyword.
-
-    '
 - id: ros-sync-fixes
   title: Keep ROS synchronization correct when bodies move between parents
   branch: null
@@ -106,13 +90,17 @@ items:
   branch: passage-clear-monitor
   pull_request_number: 25
   track: motion-framework
-  session: local Claude Code session 9e1e4e5b-2f4a-43eb-87ed-7864e3e8e260
-  depends_on:
-  - lidar-readings
+  session: local Claude Code session ba6c1943-da67-46d3-bdc7-9e29494ef543
+  depends_on: []
   status: in progress
   recommended_model: sonnet
   notes: 'PassageClear in sensor_monitors.py: stays clear once seen clear while driving through.
-    Uses LidarReading.distances_to_segment. Tests: test_sensor_monitors.
+    Uses LidarReading.distances_to_segment. Tests: test_sensor_monitors. 2026-12-04: merged
+    cram2/main (08df1bc468, Point3Dimensional rename) and opened draft cram2#1148 against
+    main (new-feature); fork review Tigul#25 still open. Measured on_tick on the PR2 base
+    lidar in the apartment: 87 ms (111 ms with a moving robot), of which ~74 ms is RayTracer.ray_test
+    rebuilding its Trimesh/Embree BVH on every call; the monitor itself takes 0.1 ms. The
+    RayTracer speed-up is not part of this PR.
 
     '
 - id: diff-drive-base-goal
@@ -223,4 +211,4 @@ items:
     entry for the ROS CMakeLists.txt. Tests needing ROS or a real robot are skipped in CI.
 
     '
-landed_item_count: 1
+landed_item_count: 2
