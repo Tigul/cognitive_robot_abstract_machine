@@ -2677,30 +2677,36 @@ class CompositeNode(StatechartNode):
         self.check_may_change_children()
         self._hold_children(children=children)
 
-    def check_may_change_children(self) -> None:
+    @property
+    def may_change_children(self) -> bool:
         """
-        A node that joins its statechart takes its children from whoever adds it, so
-        only a node that joined before the open
-        :meth:`~cramph.statechart.Statechart.modify` block is checked.
-
-        :raises ChildrenOwnedByAnotherFrameworkError: If the statechart this node
-            belongs to runs in a framework that does not own its children, see
-            :attr:`structure_owner`.
+        Whether the framework running the statechart of this node may change its
+        children, see :attr:`structure_owner`; always for a node that joined in the open
+        :meth:`~cramph.statechart.Statechart.modify` block, which takes its children
+        from whoever adds it.
         """
         structure_owner = self.structure_owner
         if structure_owner is None or not self.belongs_to_statechart():
-            return
+            return True
         framework = self.statechart.context.framework
         if framework is None or structure_owner == framework:
-            return
-        if self.statechart.structure_change_recorder.has_joined_since_latest_block(
+            return True
+        return self.statechart.structure_change_recorder.has_joined_since_latest_block(
             node=self
-        ):
+        )
+
+    def check_may_change_children(self) -> None:
+        """
+        :raises ChildrenOwnedByAnotherFrameworkError: If the framework running the
+            statechart of this node may not change its children, see
+            :attr:`may_change_children`.
+        """
+        if self.may_change_children:
             return
         raise ChildrenOwnedByAnotherFrameworkError(
             node_name=self.name,
-            structure_owner=structure_owner,
-            framework=framework,
+            structure_owner=self.structure_owner,
+            framework=self.statechart.context.framework,
         )
 
     def _hold_children(self, *, children: list[StatechartNode]) -> None:

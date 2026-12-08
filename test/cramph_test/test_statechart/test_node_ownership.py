@@ -11,7 +11,11 @@ import json
 import pytest
 from typing_extensions import Any
 
-from cramph.composites import Sequence
+from cramph.composites import (
+    ChildChooserAccess,
+    CompositeNodeChoosingItsChild,
+    Sequence,
+)
 from cramph.context import StatechartContext
 from cramph.data_types import Framework, ObservationStateValue
 from cramph.exceptions import (
@@ -20,9 +24,12 @@ from cramph.exceptions import (
 )
 from cramph.node import EndStatechart, ReadingFramework, StructureCopyCompositeNode
 from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
+from cramph.executor import StatechartExecutor
 from cramph.statechart import Statechart
 from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.world import World
+
+from .test_composite_node_choosing_its_child import ChooserAnsweringInTurn
 
 # %% helpers
 
@@ -377,3 +384,49 @@ def test_a_framework_follows_the_owner_removing_a_child_and_its_parent() -> None
         owner.remove_node(node=sequence)
 
     assert follow(statechart=owner, framework=Framework.GISKARDPY).nodes == []
+
+
+# %% who chooses the child of a node during a tick
+
+
+@pytest.mark.parametrize("has_child_left", [True, False])
+def test_a_tick_leaves_the_choice_to_the_structure_owner(has_child_left: bool) -> None:
+    """
+    Another framework neither chooses a child nor gives up on choosing; it waits for the
+    change of the owner.
+    """
+    context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
+    context.add_extension(
+        extension=ChildChooserAccess(
+            choosers=[
+                ChooserAnsweringInTurn(
+                    children=[step(name="chosen")] if has_child_left else []
+                )
+            ]
+        )
+    )
+    statechart = Statechart(context=context)
+    choosing_node = CompositeNodeChoosingItsChild(
+        name="choose", structuring_framework=Framework.CORAPLEX
+    )
+    statechart.add_node(node=choosing_node)
+    executor = StatechartExecutor(context=context)
+    executor.compile(statechart=statechart)
+
+    for _ in range(3):
+        executor.tick()
+
+    assert choosing_node.is_waiting_for_a_child
+
+
+def test_a_framework_that_does_not_own_the_children_cannot_give_up() -> None:
+    context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
+    statechart = Statechart(context=context)
+    choosing_node = CompositeNodeChoosingItsChild(
+        name="choose", structuring_framework=Framework.CORAPLEX
+    )
+    context.add_extension(extension=ChildChooserAccess(choosers=[]))
+    statechart.add_node(node=choosing_node)
+
+    with pytest.raises(ChildrenOwnedByAnotherFrameworkError):
+        choosing_node.give_up()

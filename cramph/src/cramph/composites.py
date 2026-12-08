@@ -1305,7 +1305,12 @@ class CompositeNodeChoosingItsChild(SucceedsOnObservingTrue, CompositeNode):
     def give_up(self) -> None:
         """
         Fail, because no child is left to run.
+
+        :raises ChildrenOwnedByAnotherFrameworkError: If the framework running the
+            statechart may not change the children of this node, see
+            :attr:`~cramph.node.CompositeNode.may_change_children`.
         """
+        self.check_may_change_children()
         self._out_of_children = True
         self.statechart.request_rebuild(node=self)
 
