@@ -1,13 +1,13 @@
 PR #28 (Tigul fork), plan ra-fetch-upstream / item diff-drive-base-goal
 
 Plan
-- Port the milestone's last-step test; make step 3 a lone BaseOrientation
-- Port bbdbf48a92's four cases to main's API; fix only those failing on main
-- Run test_base_pose_goals.py and TestDiffDriveBaseGoal; format with pre-commit
+- Review on the fork, then promote to cram2 with /stacked-pr-maintenance
 
 Done
-- Branch, draft PR #28, item recorded in progress
-- Decided: StillProgressing timeout stays 5 s (user: leave it out)
+- Step 3 only turns; BaseHeading keeps heading within threshold (04be4445ab)
+- Ported milestone cases as tests; reversing and other-height already pass on main
+- Decided: timeout stays 5 s; BaseHeading reuses threshold in meters; count test updated (user approved)
+- giskardpy + coraplex navigation tests green at 04be4445ab
 
 Next
-- Write the ported tests and run them against main
+- Developer review of draft PR #28
