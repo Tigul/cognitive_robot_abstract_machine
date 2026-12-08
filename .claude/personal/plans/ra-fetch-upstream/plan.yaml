@@ -89,11 +89,12 @@ items:
     '
 - id: diff-drive-base-goal
   title: Drive a differential drive base to its goal without reversing on arcs
-  branch: null
-  pull_request_number: null
+  branch: diff-drive-base-goal
+  pull_request_number: 28
   track: motion-framework
+  session: local Claude Code session 4fb7d7e2-b1b0-418e-bb85-47f25245efe3
   depends_on: []
-  status: not started
+  status: in progress
   recommended_model: sonnet
   notes: 'base_pose_goals: no reversing on arcs, last step only turns to the goal orientation;
     progress monitor timeout 5 s to 15 s (ask the developer why 15 before upstreaming). Compare

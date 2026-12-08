@@ -1,4 +1,5 @@
 odometry-follows-moved-base	ra-fetch-upstream
+diff-drive-base-goal	ra-fetch-upstream
 elevator-regions-and-levels	ra-fetch-upstream
 ignore-state-of-removed-dofs	ra-fetch-upstream
 statechart-sync/stream-bookkeeping	statechart-synchronization
