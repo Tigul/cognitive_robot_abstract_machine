@@ -44,17 +44,17 @@ tracks:
   wave: maps-and-demos
 items:
 - id: ros-sync-fixes
-  title: Keep ROS synchronization correct when bodies move between parents
+  title: Odometry follows a base moved under another parent
   branch: null
   pull_request_number: null
   track: semdt-framework
   depends_on: []
   status: not started
   recommended_model: sonnet
-  notes: 'Bug fixes, bug label, one root cause per PR, so this may become several PRs: odometry
-    follows a base moved under another parent (input_synchronization); tf input synchronizer
-    untrack(); the world synchronizer ignores state of degrees of freedom it removed. Check
-    first whether cram2 #1022 / #973 already cover any of it.
+  notes: 'Bug fix (bug label): OdometrySynchronizer writes into the base''s current drive,
+    in the odometry frame the drive keeps, after move_branch recreated it (from 842537a83f).
+    cram2 #1022 / #973 do not cover it. Split 2026-12-08: the removed degrees of freedom fix
+    is ignore-state-of-removed-dofs; TfFrameSynchronizer.untrack() moved to ra-fetch-demos.
 
     '
 - id: motion-survives-world-modification
@@ -83,24 +83,6 @@ items:
   notes: 'AwaitActionResult (goal built at start, waiting for the server counts as progress,
     ros_tasks change), LoadMap and PublishInitialPose in ros2_nodes/localization.py. Tests:
     test_await_action_result, test_localization_nodes.
-
-    '
-- id: passage-clear-monitor
-  title: Monitor that a doorway is clear with the lidar
-  branch: passage-clear-monitor
-  pull_request_number: 25
-  track: motion-framework
-  session: local Claude Code session ba6c1943-da67-46d3-bdc7-9e29494ef543
-  depends_on: []
-  status: in progress
-  recommended_model: sonnet
-  notes: 'PassageClear in sensor_monitors.py: stays clear once seen clear while driving through.
-    Uses LidarReading.distances_to_segment. Tests: test_sensor_monitors. 2026-12-04: merged
-    cram2/main (08df1bc468, Point3Dimensional rename) and opened draft cram2#1148 against
-    main (new-feature); fork review Tigul#25 still open. Measured on_tick on the PR2 base
-    lidar in the apartment: 87 ms (111 ms with a moving robot), of which ~74 ms is RayTracer.ray_test
-    rebuilding its Trimesh/Embree BVH on every call; the monitor itself takes 0.1 ms. The
-    RayTracer speed-up is not part of this PR.
 
     '
 - id: diff-drive-base-goal
@@ -166,7 +148,6 @@ items:
   pull_request_number: null
   track: actions
   depends_on:
-  - passage-clear-monitor
   - diff-drive-base-goal
   - elevator-regions-and-levels
   - say-action
@@ -200,6 +181,7 @@ items:
   track: demos
   depends_on:
   - ros-sync-fixes
+  - ignore-state-of-removed-dofs
   - motion-survives-world-modification
   - door-and-elevator-actions
   - building-maps
@@ -210,5 +192,21 @@ items:
     tiago_room_navigation_demo, tiago_room_request_demo with README, their tests, .gitignore
     entry for the ROS CMakeLists.txt. Tests needing ROS or a real robot are skipped in CI.
 
+    Brings TfFrameSynchronizer.untrack() (from 519d566ef9, new-feature) with TrackedPersons,
+    its only caller.
+
     '
-landed_item_count: 2
+- id: ignore-state-of-removed-dofs
+  title: Ignore received state of degrees of freedom the world removed
+  branch: null
+  pull_request_number: null
+  track: semdt-framework
+  depends_on: []
+  status: not started
+  recommended_model: sonnet
+  notes: 'Bug fix (bug label): a WorldSynchronizer drops the positions of degrees of freedom
+    its world removed from an incoming state update and applies the rest, instead of rejecting
+    the update as divergence (from 06cd329f7d). Split off ros-sync-fixes 2026-12-08.
+
+    '
+landed_item_count: 3
