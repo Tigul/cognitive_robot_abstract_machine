@@ -199,11 +199,12 @@ items:
     '
 - id: ignore-state-of-removed-dofs
   title: Ignore received state of degrees of freedom the world removed
-  branch: null
-  pull_request_number: null
+  branch: ignore-state-of-removed-dofs
+  pull_request_number: 27
   track: semdt-framework
+  session: local Claude Code session cab58491-e9f7-457d-a6a1-093608992a12
   depends_on: []
-  status: not started
+  status: in progress
   recommended_model: sonnet
   notes: 'Bug fix (bug label): a WorldSynchronizer drops the positions of degrees of freedom
     its world removed from an incoming state update and applies the rest, instead of rejecting
