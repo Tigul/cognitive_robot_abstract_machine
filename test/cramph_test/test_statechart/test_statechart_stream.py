@@ -640,6 +640,49 @@ def test_a_copy_caught_up_with_what_it_published_itself(
     assert client.has_caught_up_with(position=server.latest_published_position)
 
 
+def test_a_ticked_copy_applies_an_update_before_its_next_tick(
+    statechart_context: StatechartContext,
+) -> None:
+    """
+    An update arriving while the copy ticks would change it in the middle of a tick.
+    """
+    statechart = Statechart(context=statechart_context)
+    statechart.add_node(node=CountTicks(name="delay", ticks=10))
+    server = unstarted_synchronizer(node_name="server")
+    executor = StatechartExecutor(context=statechart_context, extensions=[server])
+    executor.compile(statechart=statechart)
+    client = synchronizer_of(
+        statechart=copy_from_document(statechart=statechart), node_name="client"
+    )
+    client.statechart.add_node(node=node_arriving_at_once(name="added"))
+    client.publish_changes(tick_count=0)
+    deliver(publisher=client, receiver=server)
+    structure_before_the_tick = structure(statechart=statechart)
+
+    executor.tick()
+
+    assert structure_before_the_tick != structure(statechart=client.statechart)
+    assert structure(statechart=statechart) == structure(statechart=client.statechart)
+
+
+def test_the_change_blocks_of_a_copy_are_published_without_node_states(
+    statechart_context: StatechartContext,
+) -> None:
+    """
+    A copy that is not ticked holds the states of the copies that tick, which are theirs
+    to publish.
+    """
+    statechart = Statechart(context=statechart_context)
+    client = synchronizer_of(
+        statechart=copy_from_document(statechart=statechart), node_name="client"
+    )
+    client.statechart.add_node(node=node_arriving_at_once(name="added"))
+
+    updates = client.take_unpublished_change_blocks()
+
+    assert [update.node_states for update in updates] == [None]
+
+
 # %% following one statechart after another
 
 
