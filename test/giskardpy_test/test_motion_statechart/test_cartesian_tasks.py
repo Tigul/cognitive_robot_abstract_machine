@@ -419,6 +419,16 @@ class TipMotion:
             for before, after in zip(self.transforms, self.transforms[1:])
         ]
 
+    def distance_reversed(self) -> float:
+        """
+        :return: How far the tip moved against the way its x-axis faced, summed over all
+            control cycles.
+        """
+        return sum(
+            max(0.0, -float((after[:3, 3] - before[:3, 3]) @ before[:3, 0]))
+            for before, after in zip(self.transforms, self.transforms[1:])
+        )
+
 
 def record_tip_path(
     executor: StatechartExecutor,
@@ -2647,16 +2657,33 @@ class TestDiffDriveBaseGoal:
             atol=2 * drive.threshold,
         )
 
-    def test_the_first_step_only_turns_the_base(
-        self, *, cylinder_bot_diff_world
+    @pytest.mark.parametrize(
+        "goal_coordinates, turning_step",
+        [
+            pytest.param(dict(y=1), 0, id="first step"),
+            pytest.param(
+                dict(x=DifferentialDriveBaseGoal.threshold / 2, yaw=np.pi / 2),
+                -1,
+                id="last step",
+            ),
+        ],
+    )
+    def test_a_turning_step_only_turns_the_base(
+        self,
+        *,
+        cylinder_bot_diff_world,
+        goal_coordinates: dict[str, float],
+        turning_step: int,
     ) -> None:
         """
-        The goal lies to the side of the base, so the base could face it sooner by also
-        driving in an arc; the first step must only turn it.
+        The base could face the goal sooner, or close the gap left to the goal position,
+        by also driving; a step that turns the base must only turn it.
+
+        A gap is left whenever the localisation moves the base, as it does in an
+        elevator cabin.
         """
         world = cylinder_bot_diff_world
         base = world.get_connections_by_type(connection_type=DifferentialDrive)[0].child
-        start = world.compute_forward_kinematics_np(root=world.root, tip=base)[:3, 3]
         recording = PositionWhileRunning(body=base)
         executor = StatechartExecutor(
             context=StatechartContext(world=world),
@@ -2670,12 +2697,12 @@ class TestDiffDriveBaseGoal:
                         semantic_annotation_type=MobileBase
                     )[0],
                     goal_pose=Pose3Dimensional.from_xyz_rpy(
-                        y=1, reference_frame=world.root
+                        **goal_coordinates, reference_frame=world.root
                     ),
                 )
             )
         )
-        recording.node = drive.sequence.nodes[0]
+        recording.node = drive.sequence.nodes[turning_step]
         motion_statechart.add_node(node=EndMotion.when_true(node=drive))
 
         executor.compile(statechart=motion_statechart)
@@ -2683,8 +2710,94 @@ class TestDiffDriveBaseGoal:
 
         assert recording.positions
         np.testing.assert_allclose(
-            recording.positions, [start] * len(recording.positions), atol=1e-3
+            recording.positions,
+            [recording.positions[0]] * len(recording.positions),
+            atol=1e-3,
         )
+
+    @pytest.mark.parametrize(
+        "goal_coordinates, threshold",
+        [
+            (dict(x=2, y=1, yaw=-np.pi / 2), 0.1),
+            (dict(x=-1.5, y=0.5, yaw=np.pi), 0.1),
+            (dict(x=0.3, y=-1.2, yaw=np.pi / 2), 0.1),
+            (dict(x=1, y=2), 0.3),
+        ],
+    )
+    def test_the_base_does_not_reverse_on_its_way(
+        self,
+        *,
+        cylinder_bot_diff_world,
+        goal_coordinates: dict[str, float],
+        threshold: float,
+    ) -> None:
+        """
+        Reversing brings the base closer to facing the goal as much as turning does, but
+        a base reversing blindly hits what is behind it, however coarse its threshold.
+        """
+        world = cylinder_bot_diff_world
+        base = world.get_connections_by_type(connection_type=DifferentialDrive)[0].child
+        executor = self._compiled_drive(
+            world=world,
+            drive=DifferentialDriveBaseGoal(
+                mobile_base=world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=MobileBase
+                )[0],
+                goal_pose=Pose3Dimensional.from_xyz_rpy(
+                    **goal_coordinates, reference_frame=world.root
+                ),
+                threshold=threshold,
+            ),
+        )
+
+        motion = TipMotion.record_until_end(
+            executor=executor, root_link=world.root, tip_link=base
+        )
+
+        assert motion.distance_reversed() < threshold
+
+    def test_a_base_within_the_threshold_of_its_goal_turns_only_to_its_orientation(
+        self, *, cylinder_bot_diff_world
+    ) -> None:
+        """
+        The direction to a goal a few millimetres away says nothing about where the base
+        should face, so the base turns no further than to the goal's orientation.
+        """
+        world = cylinder_bot_diff_world
+        base = world.get_connections_by_type(connection_type=DifferentialDrive)[0].child
+        goal_yaw = -np.pi / 2
+        drive = DifferentialDriveBaseGoal(
+            mobile_base=world.get_semantic_annotations_by_type(
+                semantic_annotation_type=MobileBase
+            )[0],
+            goal_pose=Pose3Dimensional.from_xyz_rpy(
+                x=0.004, y=0.003, yaw=goal_yaw, reference_frame=world.root
+            ),
+        )
+        executor = self._compiled_drive(world=world, drive=drive)
+
+        motion = TipMotion.record_until_end(
+            executor=executor, root_link=world.root, tip_link=base
+        )
+
+        assert sum(motion.angles_per_tick()) < abs(goal_yaw) + drive.threshold
+
+    @staticmethod
+    def _compiled_drive(
+        *, world: World, drive: DifferentialDriveBaseGoal
+    ) -> StatechartExecutor:
+        """
+        :return: An executor with motion control, compiled with `drive` ending the
+            motion.
+        """
+        executor = StatechartExecutor(
+            context=StatechartContext(world=world), extensions=[MotionControl()]
+        )
+        motion_statechart = Statechart(context=executor.context)
+        motion_statechart.add_node(node=drive)
+        motion_statechart.add_node(node=EndMotion.when_true(node=drive))
+        executor.compile(statechart=motion_statechart)
+        return executor
 
 
 class TestDebugExpressions:

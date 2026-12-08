@@ -191,6 +191,10 @@ class BaseHeading(DrivenBaseRotation):
     """
     Turns the front of the base towards the position of :attr:`goal_pose`, from wherever
     the base is.
+
+    Within :attr:`threshold` of that position along the floor, read in meters, the base
+    counts as arrived and the direction to it means nothing, so the base keeps facing
+    the way it does.
     """
 
     def parent_R_goal(
@@ -199,12 +203,21 @@ class BaseHeading(DrivenBaseRotation):
         parent_V_base_to_goal = self.parent_T_goal.position - self.parent_P_viewpoint(
             parent_T_base=parent_T_base
         )
+        parent_V_base_to_goal.z = 0
+        distance_to_goal = parent_V_base_to_goal.norm()
         parent_V_base_to_goal.scale(a=1)
-        return RotationMatrix.from_vectors(
-            x=parent_V_base_to_goal,
-            z=Vector3Dimensional.Z(reference_frame=self.drive_parent),
-            reference_frame=self.drive_parent,
+        parent_R_goal = sm.if_less(
+            distance_to_goal,
+            self.threshold,
+            parent_T_base.rotation_matrix,
+            RotationMatrix.from_vectors(
+                x=parent_V_base_to_goal,
+                z=Vector3Dimensional.Z(reference_frame=self.drive_parent),
+                reference_frame=self.drive_parent,
+            ),
         )
+        parent_R_goal.reference_frame = self.drive_parent
+        return parent_R_goal
 
     def parent_P_viewpoint(
         self, *, parent_T_base: HomogeneousTransformationMatrix3Dimensional
@@ -474,7 +487,7 @@ class DifferentialDriveBaseGoal(DrivenBaseGoal):
 
     1. Turn towards the goal position, without driving
     2. Drive to goal position, steering towards it
-    3. Orient to goal orientation
+    3. Turn to the goal orientation, without driving
     """
 
     mobile_base: MobileBase[DifferentialDrive]
@@ -501,14 +514,6 @@ class DifferentialDriveBaseGoal(DrivenBaseGoal):
                     BaseHeading(name=f"{self.name}/step2/heading", **task_parameters),
                 ],
             ),
-            Parallel(
-                name=f"{self.name}/step3",
-                nodes=[
-                    BasePosition(name=f"{self.name}/step3/position", **task_parameters),
-                    BaseOrientation(
-                        name=f"{self.name}/step3/orientation", **task_parameters
-                    ),
-                ],
-            ),
+            BaseOrientation(name=f"{self.name}/step3", **task_parameters),
         ]
         self.sequence = Sequence(name=f"{self.name}/sequence", nodes=steps)
