@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from multiprocessing.synchronize import RLock
 from time import sleep
-from typing_extensions import Dict, Optional, Set, Tuple, List
+from typing_extensions import Dict, Iterator, Optional, Set, Tuple, List
 from uuid import uuid4
 
 import numpy as np
@@ -3469,6 +3469,116 @@ def test_received_positions_land_on_the_degrees_of_freedom_they_name(rclpy_node)
         assert world.state[kept_connection.dof.id].position == pytest.approx(0.7)
     finally:
         synchronizer.close()
+
+
+# %% state of degrees of freedom this world removed
+
+
+@dataclass(kw_only=True)
+class WorldWithRemovedDegreeOfFreedom:
+    """
+    A synchronized world that removed one of its degrees of freedom and kept another.
+    """
+
+    synchronizer: WorldSynchronizer
+    """
+    The synchronizer of the world.
+    """
+
+    removed_degree_of_freedom: DegreeOfFreedom
+    """
+    The degree of freedom the world held and removed.
+    """
+
+    kept_degree_of_freedom: DegreeOfFreedom
+    """
+    The degree of freedom the world still holds.
+    """
+
+
+def update_from_another_world(
+    degrees_of_freedom: list[DegreeOfFreedom], positions: list[float]
+) -> WorldUpdate:
+    """
+    :return: A state update from another world that has not yet heard of any removal.
+    """
+    origin = MessageOrigin(
+        sender=Sender(node_name="unaware_of_the_removal", process_id=0),
+        model_id=uuid4(),
+    )
+    return WorldUpdate(
+        position=StreamPosition(origin=origin),
+        state_update=WorldStateUpdate(
+            position=StreamPosition(origin=origin),
+            ids=[degree_of_freedom.id for degree_of_freedom in degrees_of_freedom],
+            states=positions,
+        ),
+    )
+
+
+@pytest.fixture()
+def world_with_removed_degree_of_freedom(
+    rclpy_node: Node,
+) -> Iterator[WorldWithRemovedDegreeOfFreedom]:
+    """
+    A world that removed the body one of two prismatic connections moves.
+    """
+    world = World(name="removed_state")
+    with world.modify_world():
+        world.add_body(body=Body(name=PrefixedName(name="removed_state_root")))
+    removed_connection = add_prismatic_connection(world, "removed_state_removed")
+    kept_connection = add_prismatic_connection(world, "removed_state_kept")
+    synchronizer = WorldSynchronizer(
+        node=rclpy_node, _world=world, topic_name=unique_topic("removed_state")
+    )
+    with world.modify_world():
+        world.remove_kinematic_structure_entity(
+            kinematic_structure_entity=removed_connection.child
+        )
+    yield WorldWithRemovedDegreeOfFreedom(
+        synchronizer=synchronizer,
+        removed_degree_of_freedom=removed_connection.dof,
+        kept_degree_of_freedom=kept_connection.dof,
+    )
+    synchronizer.close()
+
+
+def test_received_state_of_a_removed_degree_of_freedom_is_ignored(
+    world_with_removed_degree_of_freedom: WorldWithRemovedDegreeOfFreedom,
+) -> None:
+    """
+    Another world sends the position of a degree of freedom until the removal reaches
+    it, and the other positions of such an update still have to be applied.
+    """
+    scenario = world_with_removed_degree_of_freedom
+    world = scenario.synchronizer._world
+
+    scenario.synchronizer.apply_message(
+        message=update_from_another_world(
+            [scenario.removed_degree_of_freedom, scenario.kept_degree_of_freedom],
+            [0.4, 0.7],
+        )
+    )
+
+    assert world.state[scenario.kept_degree_of_freedom.id].position == pytest.approx(
+        0.7
+    )
+
+
+def test_received_state_of_a_degree_of_freedom_never_held_is_rejected(
+    world_with_removed_degree_of_freedom: WorldWithRemovedDegreeOfFreedom,
+) -> None:
+    """
+    Only what the world removed is ignored: a degree of freedom it never held still
+    means the worlds diverged.
+    """
+    scenario = world_with_removed_degree_of_freedom
+    never_held = DegreeOfFreedom(name=PrefixedName(name="never_held"))
+
+    with pytest.raises(StateUpdateContainsUnknownDegreesOfFreedomError):
+        scenario.synchronizer.apply_message(
+            message=update_from_another_world([never_held], [0.4])
+        )
 
 
 if __name__ == "__main__":

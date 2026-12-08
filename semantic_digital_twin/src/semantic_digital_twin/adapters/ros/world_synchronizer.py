@@ -244,6 +244,20 @@ class WorldSynchronizer(Synchronizer, ModelChangeCallback, StateChangeCallback):
     ``_world_lock``: receiving a message must never wait for the world.
     """
 
+    _held_degree_of_freedom_identifiers: set[UUID] = field(
+        default_factory=set, init=False, repr=False
+    )
+    """
+    The degrees of freedom the world held after its latest model change.
+    """
+
+    _removed_degree_of_freedom_identifiers: set[UUID] = field(
+        default_factory=set, init=False, repr=False
+    )
+    """
+    The degrees of freedom the world held once and no longer holds.
+    """
+
     @classmethod
     def from_world(cls, *, world: World) -> WorldSynchronizer:
         """
@@ -271,13 +285,15 @@ class WorldSynchronizer(Synchronizer, ModelChangeCallback, StateChangeCallback):
         # callback registration.
         Synchronizer.__post_init__(self)
         ModelChangeCallback.__post_init__(self)
+        self._held_degree_of_freedom_identifiers = set(self._world.state.keys())
 
     def on_model_change(
         self, *, publish_changes: bool | None = None, **kwargs: Any
     ) -> None:
         """
-        Send the modification block the world just recorded to the other synchronizers,
-        together with every position, including those written inside the block.
+        Remember the degrees of freedom the modification removed, and send the
+        modification block the world just recorded to the other synchronizers, together
+        with every position, including those written inside the block.
 
         Implements
         :meth:`~semantic_digital_twin.callbacks.callback.ModelChangeCallback.on_model_change`.
@@ -286,6 +302,7 @@ class WorldSynchronizer(Synchronizer, ModelChangeCallback, StateChangeCallback):
         :raises MissingPublishChangesKWARG: If the notification did not say whether to
             publish.
         """
+        self._remember_removed_degrees_of_freedom()
         if publish_changes is None:
             raise MissingPublishChangesKWARG(kwargs=kwargs)
         if not publish_changes:
@@ -310,6 +327,17 @@ class WorldSynchronizer(Synchronizer, ModelChangeCallback, StateChangeCallback):
         )
         self._publish_or_defer(update=update)
         self.update_previous_world_state()
+
+    def _remember_removed_degrees_of_freedom(self) -> None:
+        """
+        Add the degrees of freedom the world held before its latest model change and no
+        longer holds to :attr:`_removed_degree_of_freedom_identifiers`.
+        """
+        held_identifiers = set(self._world.state.keys())
+        self._removed_degree_of_freedom_identifiers |= (
+            self._held_degree_of_freedom_identifiers - held_identifiers
+        )
+        self._held_degree_of_freedom_identifiers = held_identifiers
 
     def on_state_change(
         self, *, publish_changes: bool | None = None, **kwargs: Any
@@ -424,18 +452,23 @@ class WorldSynchronizer(Synchronizer, ModelChangeCallback, StateChangeCallback):
 
         No other thread and no callback of the world sees the new model without the
         state that came with it. A state that cannot be applied leaves the model
-        untouched too.
+        untouched too. The states of degrees of freedom the world removed are ignored,
+        since their sender had not yet applied the removal.
         """
         with self._world.modify_world(publish_changes=False):
-            if message.state_update is not None:
+            state_update = message.state_update
+            if state_update is not None:
+                state_update = state_update.exclude_degrees_of_freedom(
+                    identifiers=self._removed_degree_of_freedom_identifiers
+                )
                 self._check_state_update(
-                    state_update=message.state_update,
+                    state_update=state_update,
                     modification_block=message.modification_block,
                 )
             if message.modification_block is not None:
                 self._apply_model(modification_block_message=message.modification_block)
-            if message.state_update is not None:
-                self._apply_state(state_update_message=message.state_update)
+            if state_update is not None:
+                self._apply_state(state_update_message=state_update)
             self.record_applied(position=message.position)
 
     def _apply_model(self, *, modification_block_message: ModificationBlock) -> None:
