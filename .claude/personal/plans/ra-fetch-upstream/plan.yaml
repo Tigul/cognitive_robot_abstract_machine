@@ -52,12 +52,13 @@ items:
   depends_on: []
   status: in progress
   recommended_model: sonnet
-  notes: 'Bug fix (bug label): OdometrySynchronizer writes into the base''s current drive,
-    in the odometry frame the drive keeps, after move_branch recreated it (from 842537a83f).
-    cram2 #1022 / #973 do not cover it. Split 2026-12-08: the removed degrees of freedom fix
-    is ignore-state-of-removed-dofs; TfFrameSynchronizer.untrack() moved to ra-fetch-demos.
+  notes: >
+    Bug fix and api-break (Tigul#26, cram2#1163): OdometrySynchronizer takes the base body (field
+    base replaces connection) and writes into the drive the base has now, since move_branch replaces
+    it (from 842537a83f). An in-place move_branch breaks history replay; tracked in cram2#1166.
 
-    '
+    Split 2026-12-08: removed degrees of freedom fix is ignore-state-of-removed-dofs; untrack()
+    moved to ra-fetch-demos.
 - id: motion-survives-world-modification
   title: Apply another process's world model modification once the robot is at rest
   branch: null
