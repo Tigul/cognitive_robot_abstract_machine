@@ -80,12 +80,13 @@ items:
     '
 - id: giskard-and-executor-as-peers
   title: Giskard and the plan executor synchronize as peers
-  branch: null
-  pull_request_number: null
+  branch: statechart-sync/giskard-and-executor-as-peers
+  pull_request_number: 29
   track: synchronizer
   depends_on:
   - statechart-synchronizer
-  status: not started
+  status: in progress
+  session: local session a5274d5e-6c0e-4884-871b-4b64149a55e5
   notes: 'Child choices become structure changes by the structure owner on the synchronizer;
     the side topic, first_node_index and waiting-for-child feedback go. Giskard applies the
     client''s updates between ticks, so failure handling that inserts nodes works there. Only
