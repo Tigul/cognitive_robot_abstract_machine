@@ -45,11 +45,12 @@ tracks:
 items:
 - id: ros-sync-fixes
   title: Odometry follows a base moved under another parent
-  branch: null
-  pull_request_number: null
+  branch: odometry-follows-moved-base
+  pull_request_number: 26
   track: semdt-framework
+  session: local Claude Code session cab58491-e9f7-457d-a6a1-093608992a12
   depends_on: []
-  status: not started
+  status: in progress
   recommended_model: sonnet
   notes: 'Bug fix (bug label): OdometrySynchronizer writes into the base''s current drive,
     in the odometry frame the drive keeps, after move_branch recreated it (from 842537a83f).

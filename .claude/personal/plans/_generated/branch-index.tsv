@@ -1,3 +1,4 @@
+odometry-follows-moved-base	ra-fetch-upstream
 elevator-regions-and-levels	ra-fetch-upstream
 statechart-sync/stream-bookkeeping	statechart-synchronization
 statechart-sync/modification-records	statechart-synchronization
