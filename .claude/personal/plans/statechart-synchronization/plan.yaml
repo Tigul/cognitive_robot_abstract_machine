@@ -1,428 +1,169 @@
 schema_version: 1
 id: statechart-synchronization
-title: "Synchronize statecharts across processes and frameworks"
-description: >
-  Give cramph statecharts full synchronization, modelled on semantic digital
-  twin's world synchronization: model updates that add or remove nodes and
-  change their structure, and state updates that carry the life cycle and
-  observation states of the nodes. Designed so that several frameworks share
-  one statechart, each ticking the nodes it owns in its own tick loop
-  (Giskard for motion, later a perception framework), and so that the
-  bookkeeping of the message stream is shared with the world synchronizer.
-  Every item is a pull request into cram2/main from the Tigul fork.
+title: Synchronize statecharts across processes and frameworks
+description: 'Give cramph statecharts full synchronization, modelled on semantic digital twin''s
+  world synchronization: model updates that add or remove nodes and change their structure,
+  and state updates that carry the life cycle and observation states of the nodes. Designed
+  so that several frameworks share one statechart, each ticking the nodes it owns in its own
+  tick loop (Giskard for motion, later a perception framework), and so that the bookkeeping
+  of the message stream is shared with the world synchronizer. Every item is a pull request
+  into cram2/main from the Tigul fork.
+
+  '
 default_repository: cram2/cognitive_robot_abstract_machine
-
 waves:
-  - id: foundation
-    name: "Foundation"
-    description: >
-      Independent groundwork: the shared stream layer in krrood, and a
-      statechart that records its structure changes and can hold nodes of
-      classes it cannot import.
-  - id: state
-    name: "State updates and ownership"
-    description: >
-      State updates keyed by node id, and an owner for every node.
-  - id: transport
-    name: "Synchronizer and the first two peers"
-    description: >
-      A statechart synchronizer on a topic, with Giskard and the plan
-      executor as its first two peers instead of the action feedback payloads.
-  - id: multi-framework
-    name: "More frameworks on one statechart"
-    description: >
-      What a third framework with its own tick loop needs, starting with the
-      perception framework.
-  - id: consolidation
-    name: "Consolidation"
-    description: >
-      Optional: one generic modification log for the world and the
-      statechart, if the two end up alike.
+- id: foundation
+  name: Foundation
+  description: 'Independent groundwork: the shared stream layer in krrood, and a statechart
+    that records its structure changes and can hold nodes of classes it cannot import.
 
+    '
+- id: state
+  name: State updates and ownership
+  description: 'State updates keyed by node id, and an owner for every node.
+
+    '
+- id: transport
+  name: Synchronizer and the first two peers
+  description: 'A statechart synchronizer on a topic, with Giskard and the plan executor as
+    its first two peers instead of the action feedback payloads.
+
+    '
+- id: multi-framework
+  name: More frameworks on one statechart
+  description: 'What a third framework with its own tick loop needs, starting with the perception
+    framework.
+
+    '
+- id: consolidation
+  name: Consolidation
+  description: 'Optional: one generic modification log for the world and the statechart, if
+    the two end up alike.
+
+    '
 tracks:
-  - id: stream-layer
-    name: "Shared stream layer"
-    wave: foundation
-    description: "krrood, ROS-free, used by semantic digital twin and cramph."
-  - id: statechart-structure
-    name: "Statechart structure changes"
-    wave: foundation
-    description: "cramph only, parallel to the stream layer."
-  - id: statechart-state
-    name: "Statechart states and ownership"
-    wave: state
-  - id: synchronizer
-    name: "Synchronizer"
-    wave: transport
-  - id: peers
-    name: "Peers with their own tick loop"
-    wave: multi-framework
-  - id: generalization
-    name: "Generic modification log"
-    wave: consolidation
-
+- id: stream-layer
+  name: Shared stream layer
+  wave: foundation
+  description: krrood, ROS-free, used by semantic digital twin and cramph.
+- id: statechart-structure
+  name: Statechart structure changes
+  wave: foundation
+  description: cramph only, parallel to the stream layer.
+- id: statechart-state
+  name: Statechart states and ownership
+  wave: state
+- id: synchronizer
+  name: Synchronizer
+  wave: transport
+- id: peers
+  name: Peers with their own tick loop
+  wave: multi-framework
+- id: generalization
+  name: Generic modification log
+  wave: consolidation
 items:
-  - id: stream-bookkeeping-in-krrood
-    title: "Move the message stream bookkeeping into krrood"
-    branch: statechart-sync/stream-bookkeeping
-    pull_request_number: 1000
-    track: stream-layer
-    depends_on: []
-    status: done
-    notes: >
-      Merged 2026-11-19 (cram2#1000). Main then moved krrood.synchronization
-      into the domain model domain_models/krrood_synchronization (5402d9c92c).
-      Move MetaData, StreamPosition, the Message base with its sequence
-      number, and the per-publisher received/applied bookkeeping with lost
-      message detection (has_applied, record_applied, _notice_lost_messages)
-      out of semantic_digital_twin.adapters.ros into a ROS-free krrood module.
-      Add the positions in other streams a message requires, which replaces
-      giskardpy's PUBLISHED_POSITION / required_position code later. The world
-      synchronizer behaves as before. Also refresh
-      semantic_digital_twin/doc/world_synchronization.rst, which still names
-      StateSynchronizer, ModelSynchronizer and _atomic_modifications.
-      Decided 2026-11-17 (user): MetaData becomes krrood MessageOrigin and
-      world_id becomes model_id, with no alias. The required positions in
-      other streams were left out of this PR, since nothing reads them yet;
-      they come with the first PR that does. Labels: api-break, new-feature.
+- id: statechart-synchronizer
+  title: 'A statechart synchronizer: Giskard publishes, the client follows'
+  branch: statechart-sync/statechart-synchronizer
+  pull_request_number: 1141
+  track: synchronizer
+  depends_on: []
+  status: in_progress
+  notes: 'cram2#1141 (was Tigul#22). One shared topic for all statecharts, receivers filter
+    by statechart id; TopicConnection and SharedTopicConnection in krrood_synchronization.ros;
+    cramph.ros StatechartTopic and StatechartSynchronizerOnTopic. Giskard publishes, the client
+    follows and waits for the result''s STATECHART_POSITION. Child choices keep the side topic
+    and the feedback keeps its payload for the inspector until later items. Next: review;
+    the user discusses the api-breaks with the code owners.
 
-  - id: statechart-modification-records
-    title: "Record statechart structure changes as modifications, by node id"
-    branch: statechart-sync/modification-records
-    pull_request_number: 1004
-    track: statechart-structure
-    depends_on: []
-    status: done
-    notes: >
-      Merged 2026-11-24 (cram2#1004), and its follow-up cram2#1030, which moved
-      the feedback, ReportedStatechart and child choices onto the change blocks.
-      Atomic modifications below expansion, so replaying never expands again:
-      register a node, set a transition condition, set a composite's children,
-      restore chosen children, remove nodes, request a reset, request a
-      rebuild. Each names nodes by _node_id. The outermost modify() block
-      closes a modification block, as modify_world() does for the world.
-      Composite children lists are changed directly in about 8 places and
-      need one choke point. Replaces the append-only nodes_from_to_json diff
-      in the feedback and in ReportedStatechart. Test first: inserting into a
-      Sequence rewires the start condition of the existing next sibling
-      (composites.py _wire_children), which nodes_from_to_json does not
-      write, so a copy keeps the old condition (found by reading, not yet
-      proven by a test). Labels: api-break (feedback payload format).
-      Decided 2026-11-17 (user): record as changes happen (not a diff), with
-      one method to change children (CompositeNode.set_children, no list
-      wrapper), and cramph only in this PR; moving the feedback,
-      ReportedStatechart and child choices onto the blocks is a follow-up PR
-      that carries the api-break. #1004 is new-feature only. The gap was
-      proven by a test that failed against nodes_from_to_json.
-      2026-11-19: ready for review, changes requested by ichumuh; replay bugs
-      fixed (93f1b833c0); a raising modify() block is never rolled back and
-      breaks the statechart unless it raised before recording a change
-      (88fe358672, 024231b4a7); merged cram2/main and added the module
-      docstrings CI's krrood check asked for (8b581df0e6). Open: ichumuh's
-      thread on change_blocks growing forever; api-break discussion.
+    '
+- id: giskard-and-executor-as-peers
+  title: Giskard and the plan executor synchronize as peers
+  branch: null
+  pull_request_number: null
+  track: synchronizer
+  depends_on:
+  - statechart-synchronizer
+  status: not started
+  notes: 'Child choices become structure changes by the structure owner on the synchronizer;
+    the side topic, first_node_index and waiting-for-child feedback go. Giskard applies the
+    client''s updates between ticks, so failure handling that inserts nodes works there. Only
+    the structure owner chooses or gives up (#1058 finding 8). #1057 bugs: abort reason hidden
+    by a failed state update, a choice naming a node that never joined. Inspector split off
+    (user, 2026-12-08). Labels: api-break.
 
-  - id: unknown-node-stand-ins
-    title: "Deserialize nodes of classes a process cannot import as stand-ins"
-    branch: statechart-sync/unknown-node-stand-ins
-    pull_request_number: 1037
-    track: statechart-structure
-    depends_on: []
-    status: done
-    notes: >
-      Merged 2026-11-30 (cram2#1037, 14b96441e9). Unresolved threads left on
-      the merged PR: tomsch420 (node.py:1228, classes that serialize the
-      ticking framework instead?) and ichumuh (why the field is not synced,
-      and whether its name misleads when it is None).
-      Giskard cannot import perception node classes and the other way round.
-      A node whose class is unknown deserializes as a stand-in that keeps its
-      id, name, conditions and children, like the nodes
-      create_structure_copy builds. Only the owner holds the real class.
-      Started 2026-11-19, stacked on statechart-sync/change-block-feedback
-      (#1030), whose create_structure_counterpart keeps node ids.
-      Decided 2026-11-20 (user): a receiver must not import foreign node
-      classes even where it could (circular / unwanted framework
-      dependencies), so stand-ins are decided by the framework the document
-      names, not by import failures; no inheritance from the parent yet.
-      Draft PR #1037 (new-feature): StatechartNode.ticking_framework, nodes
-      written as their stand-in document carrying the real one, read with
-      ReadingFramework. Assigning frameworks and inheritance stay with
-      node-ownership.
-      2026-11-24: ready for review (ichumuh, maltehue); the api-break workflow
-      labelled it api-break. Open: Tigul's review question why ticking_framework
-      is written by hand instead of serialized as a field.
+    '
+- id: partitioned-ticking
+  title: Each peer ticks only the nodes it owns
+  branch: null
+  pull_request_number: null
+  track: peers
+  depends_on:
+  - giskard-and-executor-as-peers
+  status: not started
+  notes: 'The perception framework runs its own tick loop (user, 2026-11-16), so it is a full
+    peer. Each peer compiles and ticks the nodes it owns and reads the mirrored states of
+    other peers'' nodes as inputs. Settling within one tick (pass_limit) then only holds among
+    a peer''s own nodes; across peers a change arrives with the next message. Open decision:
+    restrict conditions across peers to life cycle states, which are discrete, rather than
+    observations, which can flicker.
 
-  - id: id-keyed-state-updates
-    title: "State updates keyed by node id, naming the model position they belong to"
-    branch: statechart-sync/id-keyed-state-updates
-    pull_request_number: 1057
-    track: statechart-state
-    depends_on: [stream-bookkeeping-in-krrood, statechart-modification-records]
-    status: done
-    notes: >
-      Merged 2026-11-30 (cram2#1057, 1536cc2d13); the abort-reason and choice
-      threads stay open on it for giskard-and-executor-as-peers.
-      Draft PR #1057 (2026-11-24, api-break + new-feature): cramph
-      ReportedNodeStates (tick, node ids, three value lists) replaces
-      giskardpy StatechartStateUpdate; feedback/result key node_states;
-      waiting_for_child, ChildRequest and ChildChoiceMessage by node id
-      (first_node_index stays). Chosen in-session: full state per report, not
-      deltas (action feedback can drop messages and nothing detects a loss
-      yet); no structure position yet (the client executor does not apply
-      Giskard's change blocks). 2026-11-24, user: cramph may depend on
-      krrood_synchronization; ReportedNodeStates is now a Message,
-      NodeStatesPublisher numbers reports, NodeStatesReceiver skips a report
-      older than one it took over (feedback overtaken by the result); cramph
-      isolation rule in agent_rules.py names krrood_synchronization (c0adf31541).
-      Indices are local to each copy, because peers add nodes concurrently
-      and _renumber renumbers on removal. StatechartStateUpdate copies arrays
-      by index today; it becomes a message keyed by node id that names the
-      structure position it belongs to and carries only the nodes that
-      changed. Each update is still appended to state_history.
-      2026-11-30, ichumuh's review found six bugs, all from reports naming no
-      statechart or structure position. User: small stopgaps only, since the
-      plan removes the causes (1d46171545): ReportedStatechart follows one
-      goal and gets a new NodeStatesReceiver per copy; a broken statechart
-      reports no node (Statechart.is_broken); GiskardActionClient drops
-      feedback of goals no longer awaited. Left to giskard-and-executor-as-peers:
-      a failed state update hiding the abort reason, and a choice for a node
-      that never joined aborting the goal (both older than #1057).
+    '
+- id: peer-liveness-and-cancellation
+  title: Notice a peer that left, and cancel across peers
+  branch: null
+  pull_request_number: null
+  track: peers
+  depends_on:
+  - partitioned-ticking
+  status: deferred
+  notes: 'Deferred until a third framework actually joins. What happens to the nodes of a
+    peer that left (fail them, end the statechart), and how a CancelStatechart reaches every
+    peer.
 
-  - id: node-ownership
-    title: "Give every node a tick owner and a structure owner"
-    branch: statechart-sync/node-ownership
-    pull_request_number: 1058
-    track: statechart-state
-    depends_on: [id-keyed-state-updates]
-    status: in_progress
-    notes: >
-      Decided 2026-11-24 (user): structure owner per composite, defaulting to
-      its tick owner; tick owner explicit (ticking_framework) and inherited
-      from the parent; this PR is the model plus local enforcement, stacked on
-      #1037. Draft PR #1058 (api-break, new-feature): tick_owner,
-      CompositeNode.structuring_framework / structure_owner,
-      StatechartContext.framework_name, set_children raises
-      ChildrenOwnedByAnotherFrameworkError except for a node that joined since
-      the latest block and for replayed ChildrenChange (_hold_children).
-      Open: no framework names itself yet; child choices on Giskard become a
-      client structure change in giskard-and-executor-as-peers; ReadingFramework
-      vs context.framework_name could be unified.
-      Tick owner: evaluates the node's transitions and observation, runs its
-      callbacks, and is the only one publishing its state. Structure owner:
-      may change a composite node's children. They can differ, as with child
-      choices today (ticked on Giskard, chosen on the client). Default tick
-      owner: the peer whose context provides the node's
-      required_context_extensions. Open decision: does the plan executor own
-      the structure of everything it sent, or does each framework own the
-      subtrees it ticks?
-      2026-11-30, ichumuh's review: nine findings, unlike #1057's not removed
-      by later steps (they sit in the ownership model the peers and
-      partitioned-ticking steps rely on); all latent, since nothing names a
-      framework. User decided: fix 1-7 and 9 in #1058, terminal nodes stay
-      without an owner (TerminalNode subclass naming one raises), finding 8
-      goes to giskard-and-executor-as-peers. Done in 154ee9292e:
-      GiskardTickedNode / CoraplexTickedNode mixins (Giskard goals on cramph
-      composites, PerceptionTask), test finding ownerless classes; owner's
-      children held unchecked as their parent (_hold_children_of_owner) in
-      replay, whole-document reads and add_nodes_from_json; chosen children
-      only on choosing nodes; composite structure copy keeps
-      structuring_framework; remove_node/remove_child/replace check first,
-      replayed removal uses _remove_node.
-      2026-11-30: merged main (3a10ea8422, ported onto #1037's Framework
-      field) and 1a7f8e72a2 (framework base listed first so node classes keep
-      its default); up to date with main, review required. CI: giskardpy job
-      has one failure, test_ros2_stuff test_force_impact_node
-      (TickLimitReachedError); passed on #1057, cause not yet checked.
+    '
+- id: merged-history-clock
+  title: Merge the state histories of all peers on a common clock
+  branch: null
+  pull_request_number: null
+  track: peers
+  depends_on:
+  - partitioned-ticking
+  status: deferred
+  notes: 'Deferred until a third framework actually joins. Each peer counts its own ticks,
+    so a combined history and Gantt chart need a common clock such as ROS time.
 
-  - id: synchronizer-ros-base
-    title: "A generic ROS synchronizer in krrood_synchronization, with the world synchronizer on it"
-    branch: statechart-sync/synchronizer-ros-base
-    pull_request_number: 1107
-    track: synchronizer
-    depends_on: [stream-bookkeeping-in-krrood]
-    status: done
-    notes: >
-      Split off statechart-synchronizer 2026-11-30 (user). A ROS sub-package
-      of krrood_synchronization: one long-lived topic connection per process
-      (publisher, subscriber, one discovery wait) that hands each received
-      message to the synchronizer of the model it names (model_id), and a
-      per-model synchronizer with the stream bookkeeping, lost-message and
-      divergence handling. Message.required_positions: what the publisher had
-      applied of other streams; a message is held back until they are
-      applied. semantic digital twin's Synchronizer / WorldSynchronizer /
-      ModelReloadSynchronizer move onto it (api-break, semantic digital twin
-      code owners). Tests: the existing world synchronizer tests plus the new
-      base against mimics.
-      Planned 2026-11-30: behaviour of the world synchronizers unchanged;
-      required_positions and connection sharing (dispatch by model_id) move on
-      to statechart-synchronizer, which first reads them. World synchronizers
-      do not filter by model_id (every world copy has a random _id). Generic
-      ReceivedMessage moves to krrood_synchronization.messages; the ROS
-      sub-package holds a topic connection (with SynchronizerNotConnectedError)
-      and a synchronizer base whose abstract points are origin, publication
-      turn and handling a received message.
-      2026-12-01: draft PR #1107 (api-break, new-feature). TopicSynchronizer
-      keeps the transport (no connection class until it is shared); sdt
-      Synchronizer kept as the world part on top. Next: user discusses the
-      api-break with the semantic digital twin code owners.
-      2026-12-01: merged into cram2 main.
+    '
+- id: generic-modification-log
+  title: One generic modification log for the world and the statechart
+  branch: null
+  pull_request_number: null
+  track: generalization
+  depends_on: []
+  status: deferred
+  notes: 'Only if the two logs end up alike: lift Modification (apply/revert), modification
+    blocks and the nested modification context into krrood and port the World onto it. The
+    world''s version is tied to its lock, forward kinematics compilation, delete_orphaned_dofs
+    and the memoization cache, so this is a broad semantic digital twin change that needs
+    its code owners.
 
-  - id: statechart-stream
-    title: "The ROS-free statechart stream: a publisher of made blocks and changed states, a follower"
-    branch: statechart-sync/statechart-stream
-    pull_request_number: 1121  # first reviewed on the fork as Tigul#21
-    track: synchronizer
-    depends_on: [synchronizer-ros-base, statechart-modification-records, id-keyed-state-updates]
-    status: in_progress
-    notes: >
-      Split off statechart-synchronizer 2026-12-01 (user: two stacked PRs,
-      stacked on #1107). No ROS, tested with an in-memory transport:
-      Statechart.statechart_id (document, structure copies); change blocks
-      record made vs received (D9); StatechartUpdate (optional block
-      structure copy, optional node states); Message.required_positions,
-      a participant that publishes and receives (contained positions, caught
-      up with) and held-back messages in krrood_synchronization; a cramph
-      statechart publisher (executor extension: after compile, tick, run)
-      and a follower that applies updates on arrival. A ticking copy that
-      receives (buffer between ticks) waits for giskard-and-executor-as-peers.
-      2026-12-01 (user): goes on cram2 alone; draft #1121 against main
-      (api-break, new-feature) after merging main 9f5289e6f1.
+    '
+- id: inspector-follows-topic
+  title: The statechart inspector follows the statechart topic
+  branch: null
+  pull_request_number: null
+  track: synchronizer
+  depends_on:
+  - statechart-synchronizer
+  status: not started
+  recommended_model: opus
+  notes: 'Split off giskard-and-executor-as-peers (user, 2026-12-08). The inspector follows
+    the statechart topic instead of the action feedback. It needs the full structure of a
+    statechart it joins mid-run, for example from a fetch service like the world''s. Then
+    the feedback drops STATECHART, CHANGE_BLOCKS, NODE_STATES and GOAL_ID, and #1057''s stopgaps
+    go (ichumuh''s #1057 finding on the inspector applying states of a goal whose structure
+    it never received). Labels: api-break.
 
-  - id: statechart-synchronizer
-    title: "A statechart synchronizer: Giskard publishes, the client follows"
-    branch: statechart-sync/statechart-synchronizer
-    pull_request_number: null
-    track: synchronizer
-    depends_on: [statechart-stream]
-    status: in_progress
-    notes: >
-      The ROS Synchronizer depends on the world at four points only: the
-      lock, the deserialization kwargs, the publication order and the origin
-      id. Put those behind an interface the world and the statechart
-      implement; WorldSynchronizer keeps working unchanged. The statechart
-      synchronizer uses one topic per statechart id.
-      Decided 2026-11-30 (user): the ROS-free part (messages, stream
-      bookkeeping) lives in krrood_synchronization; the ROS synchronizer lives
-      in a cramph sub-package that depends on ROS, which nothing else in
-      cramph imports (soft ROS dependency, like the statechart inspector).
-      Unblocked 2026-11-30: all dependencies merged.
-      Decided 2026-11-30 (user): one shared topic for all statecharts,
-      receivers filter by statechart id (no discovery wait per goal); the
-      generic ROS base of semantic digital twin's Synchronizer moves into a
-      ROS sub-package of krrood_synchronization, subclassed by
-      WorldSynchronizer and the statechart synchronizer (api-break, needs the
-      semantic digital twin code owners); this PR is one-way: Giskard
-      publishes change blocks and node states on the topic, the client
-      executor follows, the feedback drops CHANGE_BLOCKS / NODE_STATES and
-      #1057's stopgaps go. Client-published blocks, the abort-reason bug and
-      the inspector stay with giskard-and-executor-as-peers.
-      Design draft: Statechart gets a UUID id (model_id of its messages); one
-      StatechartUpdate message with an optional change block and optional
-      node states; Message.required_positions in krrood_synchronization, a
-      receiver holds a message back until they are applied; a ticking copy
-      applies received messages between ticks; only states that changed and
-      only of nodes covered by sent blocks are published; the action goal
-      names the statechart id and the stream position its document covers.
-      Decided 2026-11-30 (user): every change block records whether its copy
-      made or received it, and only made blocks are published; applying a
-      ChildChoiceMessage on Giskard counts as received, so the client's
-      choices are not echoed. A statechart synchronizer registers with the
-      process's topic connection per goal; the result names the final stream
-      position, which the client applies before checking the statechart ended.
-      Replaces the stopgaps of #1057 (goal id in ReportedStatechart, feedback
-      of old goals dropped in GiskardActionClient): every message names its
-      statechart (MessageOrigin.model_id per statechart, not one per
-      NodeStatesPublisher) and the structure position it builds on.
-      Requirement (from ichumuh's review of #1057): a broken statechart, whose
-      failed modify() block was never sent, must not publish states of the
-      nodes that block added. #1057 reports no node at all; the synchronizer
-      should report only the nodes covered by what it sent.
-      2026-12-01 (user): child choices keep the side topic (Giskard marks the
-      taking block received); the inspector keeps reading the feedback, which
-      keeps STATECHART/CHANGE_BLOCKS/NODE_STATES/GOAL_ID and #1057's stopgaps
-      until the inspector moves (peers step). Draft Tigul#22 (stacked on
-      Tigul#21): TopicConnection in krrood_synchronization.ros, cramph.ros
-      StatechartTopic + StatechartSynchronizerOnTopic, Giskard publishes, the
-      client follows and waits for the result's STATECHART_POSITION.
-      2026-12-01 (user): stays on the fork until #1121 merges, then goes to
-      cram2 against main.
-
-  - id: giskard-and-executor-as-peers
-    title: "Giskard and the plan executor synchronize as peers"
-    branch: null
-    pull_request_number: null
-    track: synchronizer
-    depends_on: [statechart-synchronizer, node-ownership, unknown-node-stand-ins]
-    status: not started
-    notes: >
-      Replace the states and joined nodes in the action feedback with the
-      synchronizer. Child choices become structure changes by the structure
-      owner, ordered by the stream instead of first_node_index. Failure
-      handling strategies that insert nodes work on Giskard, so the "only
-      works in a locally ticked statechart" warnings in failure_handling.py
-      go. The action stays for handing the statechart over and for the
-      result. The statechart inspector follows the topic. Labels: api-break.
-      Must also resolve two bugs from ichumuh's review of #1057: the client
-      lacking a node Giskard added (it now follows Giskard's changes) hid the
-      abort reason; decide which error wins when following states fails and
-      the server aborts, since the result stays on the action. And a choice
-      naming a node that never joined aborted the goal (child_choices.py
-      _is_made_after_a_choice_still_to_take), which goes with first_node_index.
-      From ichumuh's review of #1058 (finding 8): only the structure owner may
-      choose a child or give up during a tick (Statechart._choose_children_of,
-      CompositeNodeChoosingItsChild.give_up); other frameworks wait for its
-      change. Add both of his test cases (child left / none left).
-
-  - id: partitioned-ticking
-    title: "Each peer ticks only the nodes it owns"
-    branch: null
-    pull_request_number: null
-    track: peers
-    depends_on: [giskard-and-executor-as-peers]
-    status: not started
-    notes: >
-      The perception framework runs its own tick loop (user, 2026-11-16), so
-      it is a full peer. Each peer compiles and ticks the nodes it owns and
-      reads the mirrored states of other peers' nodes as inputs. Settling
-      within one tick (pass_limit) then only holds among a peer's own nodes;
-      across peers a change arrives with the next message. Open decision:
-      restrict conditions across peers to life cycle states, which are
-      discrete, rather than observations, which can flicker.
-
-  - id: peer-liveness-and-cancellation
-    title: "Notice a peer that left, and cancel across peers"
-    branch: null
-    pull_request_number: null
-    track: peers
-    depends_on: [partitioned-ticking]
-    status: deferred
-    notes: >
-      Deferred until a third framework actually joins. What happens to the
-      nodes of a peer that left (fail them, end the statechart), and how a
-      CancelStatechart reaches every peer.
-
-  - id: merged-history-clock
-    title: "Merge the state histories of all peers on a common clock"
-    branch: null
-    pull_request_number: null
-    track: peers
-    depends_on: [partitioned-ticking]
-    status: deferred
-    notes: >
-      Deferred until a third framework actually joins. Each peer counts its
-      own ticks, so a combined history and Gantt chart need a common clock
-      such as ROS time.
-
-  - id: generic-modification-log
-    title: "One generic modification log for the world and the statechart"
-    branch: null
-    pull_request_number: null
-    track: generalization
-    depends_on: [statechart-modification-records]
-    status: deferred
-    notes: >
-      Only if the two logs end up alike: lift Modification (apply/revert),
-      modification blocks and the nested modification context into krrood
-      and port the World onto it. The world's version is tied to its lock,
-      forward kinematics compilation, delete_orphaned_dofs and the
-      memoization cache, so this is a broad semantic digital twin change that
-      needs its code owners.
+    '
+landed_item_count: 7
