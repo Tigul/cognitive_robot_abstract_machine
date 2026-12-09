@@ -53,9 +53,11 @@ items:
   status: in progress
   recommended_model: sonnet
   notes: >
-    Bug fix and api-break (Tigul#26, cram2#1163): OdometrySynchronizer takes the base body (field
-    base replaces connection) and writes into the drive the base has now, since move_branch replaces
-    it (from 842537a83f). An in-place move_branch breaks history replay; tracked in cram2#1166.
+    Bug fix and api-break, fixing cram2#1166 (Tigul#30): move_branch moves the branch's
+    parent connection in place, recorded as one atomic MoveBranchModification, instead of adding a
+    copy and removing the original. A moved connection's id follows its new parent.
+    AddConnectionModification records a copy, so the history stays replayable. OdometrySynchronizer
+    keeps its connection field. Replaces Tigul#26 / cram2#1163, which the developer closes.
 
     Split 2026-12-08: removed degrees of freedom fix is ignore-state-of-removed-dofs; untrack()
     moved to ra-fetch-demos.
