@@ -46,18 +46,18 @@ items:
 - id: ros-sync-fixes
   title: Odometry follows a base moved under another parent
   branch: move-branch-modification
-  pull_request_number: 30
+  repository: cram2/cognitive_robot_abstract_machine
+  pull_request_number: 1174
   track: semdt-framework
   session: local Claude Code session 4fb7d7e2-b1b0-418e-bb85-47f25245efe3
   depends_on: []
   status: in progress
   recommended_model: sonnet
   notes: >
-    Bug fix and api-break, fixing cram2#1166 (Tigul#30): move_branch moves the branch's
-    parent connection in place, recorded as one atomic MoveBranchModification, instead of adding a
-    copy and removing the original. A moved connection's id follows its new parent.
-    AddConnectionModification records a copy, so the history stays replayable. OdometrySynchronizer
-    keeps its connection field. Replaces Tigul#26 / cram2#1163, which the developer closes.
+    Bug fix and api-break, fixing cram2#1166: move_branch moves the branch's parent connection in
+    place, recorded as one MoveBranchModification; its id follows the new parent.
+    AddConnectionModification keeps the live connection plus where it was added, and writes its
+    JSON as added. Reviewed as Tigul#30, promoted 2026-12-09; replaces cram2#1163.
 
     Split 2026-12-08: removed degrees of freedom fix is ignore-state-of-removed-dofs; untrack()
     moved to ra-fetch-demos.
