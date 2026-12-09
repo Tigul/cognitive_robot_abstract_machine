@@ -28,6 +28,7 @@ from krrood.rustworkx_utils.graph_visualizer_base import (
 from cramph.context import ContextExtension, StatechartContext
 from cramph.compiled_tick import LifeCycleChange
 from cramph.data_types import (
+    Framework,
     LifeCycleValue,
     TransitionKind,
     ObservationStateValue,
@@ -953,6 +954,46 @@ class Statechart(SubclassJSONSerializer):
                 if len(still_waiting) == len(waiting_nodes):
                     return
                 waiting_nodes = still_waiting
+
+    def nodes_waiting_for_a_child(
+        self, *, structure_owner: Framework
+    ) -> list[CompositeNodeChoosingItsChild]:
+        """
+        :param structure_owner: The framework whose nodes are asked about.
+        :return: The nodes waiting for a child whose children `structure_owner` owns,
+            see :attr:`~cramph.node.CompositeNode.structure_owner`.
+        """
+        return [
+            node
+            for node in self._choosing_nodes
+            if node.is_waiting_for_a_child and node.structure_owner == structure_owner
+        ]
+
+    def choose_children_for_waiting_nodes(self, *, structure_owner: Framework) -> None:
+        """
+        Lets every node of :meth:`nodes_waiting_for_a_child` choose one, in one
+        :meth:`modify` block, on a copy that `structure_owner` holds while another copy
+        ticks. A node choosing its child that joins with a choice and names no structure
+        owner is `structure_owner`'s as well.
+        """
+        waiting_nodes = self.nodes_waiting_for_a_child(structure_owner=structure_owner)
+        if not waiting_nodes:
+            return
+        with self.modify():
+            self._choose_children_of(waiting_nodes=waiting_nodes)
+            self.claim_unowned_choosing_nodes(framework=structure_owner)
+
+    def claim_unowned_choosing_nodes(self, *, framework: Framework) -> None:
+        """
+        Makes `framework` the structure owner of every node choosing its child that names
+        none, so that only `framework` chooses their children.
+
+        .. warning:: A node that joined before the open :meth:`modify` block keeps its
+            new owner unrecorded, so claim it before another process reads the document.
+        """
+        for node in self._choosing_nodes:
+            if node.structure_owner is None:
+                node.structuring_framework = framework
 
     def get_nodes_by_type(
         self, *, node_type: type[GenericStatechartNode]

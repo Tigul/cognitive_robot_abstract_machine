@@ -3,11 +3,13 @@ Tests for a running goal whose nodes choose their child on the client, see
 :mod:`giskardpy.middleware.ros2.child_choices`.
 """
 
-from cramph.reported_statechart import StatechartPayloadKey
+from __future__ import annotations
+
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import pytest
+from typing_extensions import Callable
 
 from cramph.composites import (
     ChildChooser,
@@ -15,28 +17,23 @@ from cramph.composites import (
     CompositeNodeChoosingItsChild,
 )
 from cramph.context import StatechartContext
-from cramph.data_types import LifeCycleValue
+from cramph.data_types import Framework, LifeCycleValue
 from cramph.monitors import CountSimulationTimeSeconds
 from cramph.node import StatechartNode
 from cramph.statechart import Statechart
 from giskardpy.middleware.ros2.action_server import GoalOutcome
-from giskardpy.middleware.ros2.child_choices import (
-    ChildChoiceClient,
-    ChildChoiceMessage,
-    ChildSentByClient,
-)
-from giskardpy.middleware.ros2.cycle_counter import CycleCounter
-from giskardpy.middleware.ros2.exceptions import StatechartOutOfStepError
-from giskardpy.middleware.ros2.feedback_publisher import MotionStatechartPayloadKey
-from semantic_digital_twin.input_synchronization import InputSynchronizer
+from giskardpy.middleware.ros2.child_choices import ChildChoiceClient
 from giskardpy.middleware.ros2.motion_goal import MotionGoal
 from giskardpy.middleware.ros2.world_updates import ClientWorldUpdates
 from giskardpy.motion_statechart.graph_node import EndMotion
-from krrood.adapters.json_serializer import from_json
 from krrood_synchronization.messages import Sender
+from semantic_digital_twin.input_synchronization import InputSynchronizer
 from semantic_digital_twin.world import World
 
-from .test_world_updates import PublishingSynchronizerMimic
+from ...cramph_test.dataset.statechart_stream_mimics import (
+    SynchronizerPublishingIntoList,
+)
+from ...cramph_test.test_statechart.test_statechart_stream import deliver
 from .test_motion_server import (
     CycleWatchingGoalCanceler,
     GoalQueueMimic,
@@ -44,6 +41,7 @@ from .test_motion_server import (
     feedback_data,
     motion_server,
 )
+from .test_world_updates import PublishingSynchronizerMimic
 
 # %% mimics
 
@@ -68,15 +66,20 @@ class ChooserAnsweringInTurn(ChildChooser[CompositeNodeChoosingItsChild]):
 
 
 @dataclass(kw_only=True)
-class ClientAnsweringFromTheControlLoop(InputSynchronizer):
+class ClientChoosingFromTheControlLoop(InputSynchronizer):
     """
-    Stands in for a client that reads the feedback of the running goal and sends the
-    children it chooses, answering from inside the control loop.
+    Stands in for a client that follows the running goal and chooses the children of its
+    nodes on every feedback, from inside the control loop.
     """
 
     client: ChildChoiceClient | None = None
     """
-    Decides what to send for the feedback.
+    Chooses on the client's statechart.
+    """
+
+    server_synchronizer: SynchronizerPublishingIntoList | None = None
+    """
+    Keeps the running statechart in step with the client's.
     """
 
     action_server: GoalQueueMimic | None = None
@@ -84,26 +87,14 @@ class ClientAnsweringFromTheControlLoop(InputSynchronizer):
     The action server whose feedback is read.
     """
 
-    server_chooser: ChildSentByClient | None = None
-    """
-    The server side the choices are sent to.
-    """
-
-    sent_messages: list[ChildChoiceMessage] = field(default_factory=list)
-    """
-    Every message the client sent.
-    """
-
     def apply(self) -> bool:
-        if not self.action_server.feedback_messages:
-            return False
-        feedback = feedback_data(self.action_server.feedback_messages[-1])
-        for message in self.client.answer(feedback=feedback):
-            sent = ChildChoiceMessage.from_json(
-                data=json.loads(json.dumps(message.to_json()))
+        client_synchronizer = self.client.statechart_synchronizer
+        deliver(publisher=self.server_synchronizer, receiver=client_synchronizer)
+        if self.action_server.feedback_messages:
+            self.client.answer(
+                feedback=feedback_data(self.action_server.feedback_messages[-1])
             )
-            self.sent_messages.append(sent)
-            self.server_chooser.receive(message=sent)
+        deliver(publisher=client_synchronizer, receiver=self.server_synchronizer)
         return False
 
 
@@ -131,25 +122,37 @@ class ChoosingGoal:
 
     choosing_node: CompositeNodeChoosingItsChild
     """
-    The client's node choosing its child.
+    The client's node choosing its child, which the client owns as coraplex.
+    """
+
+    chooser: ChooserAnsweringInTurn
+    """
+    Chooses the children of :attr:`choosing_node`.
     """
 
     @classmethod
-    def ending_when(cls, *, end_node_factory) -> "ChoosingGoal":
+    def ending_when(
+        cls,
+        *,
+        end_node_factory: Callable[..., StatechartNode],
+        children: list[StatechartNode | None],
+    ) -> ChoosingGoal:
         """
         :param end_node_factory: Builds the node ending the statechart from the
             choosing node.
+        :param children: The children the client chooses, in turn.
         :return: A goal running one choosing node until `end_node_factory` ends it.
         """
+        chooser = ChooserAnsweringInTurn(children=children)
         context = StatechartContext(world=World())
-        context.add_extension(
-            extension=ChildChooserAccess(choosers=[ChooserAnsweringInTurn(children=[])])
-        )
+        context.add_extension(extension=ChildChooserAccess(choosers=[chooser]))
         statechart = Statechart(context=context)
-        choosing_node = CompositeNodeChoosingItsChild(name="choosing")
+        choosing_node = CompositeNodeChoosingItsChild(
+            name="choosing", structuring_framework=Framework.CORAPLEX
+        )
         statechart.add_node(node=choosing_node)
         statechart.add_node(node=end_node_factory(node=choosing_node))
-        return cls(statechart=statechart, choosing_node=choosing_node)
+        return cls(statechart=statechart, choosing_node=choosing_node, chooser=chooser)
 
     def goal_json(self) -> str:
         """
@@ -163,39 +166,40 @@ class ChoosingGoal:
             ).to_json()
         )
 
-
-def _server_chooser(motion_server: MotionServerFixture) -> ChildSentByClient:
-    """
-    :return: The chooser of the server's statechart context.
-    """
-    [chooser] = motion_server.executor.context.require_extension(
-        extension_type=ChildChooserAccess
-    ).choosers
-    return chooser
-
-
-def _client_answering(
-    motion_server: MotionServerFixture,
-    goal: ChoosingGoal,
-    children: list[StatechartNode | None],
-) -> ClientAnsweringFromTheControlLoop:
-    """
-    Let a client answer the running goal from inside the control loop.
-    """
-    answering = ClientAnsweringFromTheControlLoop(
-        world=motion_server.executor.context.world,
-        client=ChildChoiceClient(
-            statechart=goal.statechart,
-            child_chooser_access=ChildChooserAccess(
-                choosers=[ChooserAnsweringInTurn(children=children)]
+    def let_a_client_choose(
+        self, *, motion_server: MotionServerFixture
+    ) -> ClientChoosingFromTheControlLoop:
+        """
+        Let a client keeping :attr:`statechart` in step with the goal choose from inside
+        the control loop of `motion_server`, and hand it the goal.
+        """
+        client_synchronizer = SynchronizerPublishingIntoList(
+            sender=Sender(node_name="client", process_id=2)
+        )
+        client_synchronizer.start_synchronizing(statechart=self.statechart)
+        choosing = ClientChoosingFromTheControlLoop(
+            world=motion_server.executor.context.world,
+            client=ChildChoiceClient(
+                statechart_synchronizer=client_synchronizer,
+                world_updates=client_world_updates(),
+                framework=Framework.CORAPLEX,
             ),
-            world_updates=client_world_updates(),
-        ),
-        action_server=motion_server.action_server,
-        server_chooser=_server_chooser(motion_server),
-    )
-    motion_server.control_loop.inputs.synchronizers.append(answering)
-    return answering
+            server_synchronizer=motion_server.statechart_synchronizer,
+            action_server=motion_server.action_server,
+        )
+        motion_server.control_loop.inputs.synchronizers.append(choosing)
+        motion_server.action_server.goal_json = self.goal_json()
+        return choosing
+
+    def node_on(
+        self, *, motion_server: MotionServerFixture
+    ) -> CompositeNodeChoosingItsChild:
+        """
+        :return: The node of the motion server that stands for :attr:`choosing_node`.
+        """
+        return motion_server.executor.statechart.get_node_by_id(
+            node_id=self.choosing_node._node_id
+        )
 
 
 def _cancel_after(motion_server: MotionServerFixture, ticks: int) -> None:
@@ -212,31 +216,15 @@ def _cancel_after(motion_server: MotionServerFixture, ticks: int) -> None:
     )
 
 
-def _server_choosing_node(
-    motion_server: MotionServerFixture, goal: ChoosingGoal
-) -> CompositeNodeChoosingItsChild:
-    """
-    :return: The node of the motion server that stands for the choosing node of `goal`.
-    """
-    return motion_server.executor.statechart.get_node_by_index(
-        index=goal.choosing_node.index
-    )
-
-
 @pytest.fixture()
 def choosing_motion_server(motion_server: MotionServerFixture) -> MotionServerFixture:
     """
-    :return: A motion server whose nodes choose the children a client sends.
+    :return: A motion server running as giskardpy, which has no chooser of its own, as
+        Giskard does.
     """
+    motion_server.executor.context.framework = Framework.GISKARDPY
     motion_server.executor.context.add_extension(
-        extension=ChildChooserAccess(
-            choosers=[
-                ChildSentByClient(
-                    world_updates=motion_server.world_updates,
-                    action_server=motion_server.action_server,
-                )
-            ]
-        )
+        extension=ChildChooserAccess(choosers=[])
     )
     return motion_server
 
@@ -248,141 +236,49 @@ def test_a_child_the_client_chooses_runs_and_the_goal_succeeds(
     choosing_motion_server: MotionServerFixture,
 ) -> None:
     server = choosing_motion_server
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true)
     child = CountSimulationTimeSeconds(seconds=0.1)
-    _client_answering(server, goal, [child])
-    server.action_server.goal_json = goal.goal_json()
+    goal = ChoosingGoal.ending_when(
+        end_node_factory=EndMotion.when_true, children=[child]
+    )
+    goal.let_a_client_choose(motion_server=server)
 
     server.motion_server.run_idle_cycle()
 
     assert server.action_server.outcome == GoalOutcome.SUCCEEDED
-    server_node = _server_choosing_node(server, goal)
+    server_node = goal.node_on(motion_server=server)
     assert [type(node) for node in server_node.children] == [type(child)]
     assert server_node.life_cycle_state == LifeCycleValue.SUCCEEDED
 
 
-def test_the_feedback_names_the_nodes_waiting_for_a_child(
+def test_a_node_the_client_owns_waits_for_its_choice(
     choosing_motion_server: MotionServerFixture,
 ) -> None:
     """
-    The feedback names every waiting node by its id, with the children it holds.
+    Giskard has no chooser, so choosing on Giskard would abort the goal.
     """
     server = choosing_motion_server
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true)
+    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true, children=[])
     _cancel_after(server, ticks=3)
     server.action_server.goal_json = goal.goal_json()
 
     server.motion_server.run_idle_cycle()
 
-    waiting = feedback_data(server.action_server.feedback_messages[-1])[
-        MotionStatechartPayloadKey.WAITING_FOR_CHILD
-    ]
-    assert waiting == {goal.choosing_node._node_id: 0}
+    assert server.action_server.outcome == GoalOutcome.CANCELED
+    assert goal.node_on(motion_server=server).is_waiting_for_a_child
 
 
 def test_no_child_left_fails_the_node(
     choosing_motion_server: MotionServerFixture,
 ) -> None:
     server = choosing_motion_server
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_failed)
-    _client_answering(server, goal, [None])
-    server.action_server.goal_json = goal.goal_json()
+    goal = ChoosingGoal.ending_when(
+        end_node_factory=EndMotion.when_failed, children=[None]
+    )
+    goal.let_a_client_choose(motion_server=server)
 
     server.motion_server.run_idle_cycle()
 
     assert server.action_server.outcome == GoalOutcome.SUCCEEDED
-    server_node = _server_choosing_node(server, goal)
+    server_node = goal.node_on(motion_server=server)
     assert server_node.children == []
     assert server_node.life_cycle_state == LifeCycleValue.FAILED
-
-
-def test_a_child_out_of_step_with_the_statechart_aborts_the_goal(
-    choosing_motion_server: MotionServerFixture,
-) -> None:
-    """
-    A choice whose first node would not join right after the nodes Giskard holds aborts
-    the goal.
-    """
-    server = choosing_motion_server
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true)
-    _cancel_after(server, ticks=10)
-    server.action_server.goal_json = goal.goal_json()
-    chooser = _server_chooser(server)
-    chooser.receive(
-        message=ChildChoiceMessage(
-            goal_id=0,
-            node_id=goal.choosing_node._node_id,
-            first_node_index=len(goal.statechart.nodes) + 1,
-            nodes={},
-        )
-    )
-
-    server.motion_server.run_idle_cycle()
-
-    assert server.action_server.outcome == GoalOutcome.ABORTED
-    error = from_json(json.loads(server.action_server.sent_results[0].result)["error"])
-    assert isinstance(error, StatechartOutOfStepError)
-
-
-def test_a_choice_for_another_goal_is_not_taken(
-    choosing_motion_server: MotionServerFixture,
-) -> None:
-    """
-    A choice naming another goal leaves the waiting node running until the goal is
-    cancelled.
-    """
-    server = choosing_motion_server
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true)
-    _cancel_after(server, ticks=3)
-    server.action_server.goal_json = goal.goal_json()
-    _server_chooser(server).receive(
-        message=ChildChoiceMessage(
-            goal_id=7,
-            node_id=goal.choosing_node._node_id,
-            first_node_index=len(goal.statechart.nodes),
-            nodes=None,
-        )
-    )
-
-    server.motion_server.run_idle_cycle()
-
-    assert server.action_server.outcome == GoalOutcome.CANCELED
-    assert _server_choosing_node(server, goal).life_cycle_state == (
-        LifeCycleValue.RUNNING
-    )
-
-
-# %% the client answers each request once
-
-
-def test_the_client_answers_a_waiting_node_once_per_child_it_holds() -> None:
-    """
-    A node reported as waiting is sent the child the client chose once, however often
-    the report repeats.
-    """
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true)
-    client = ChildChoiceClient(
-        statechart=goal.statechart,
-        child_chooser_access=ChildChooserAccess(
-            choosers=[
-                ChooserAnsweringInTurn(
-                    children=[CountSimulationTimeSeconds(seconds=0.1)]
-                )
-            ]
-        ),
-        world_updates=client_world_updates(),
-    )
-    feedback = {
-        StatechartPayloadKey.GOAL_ID: 3,
-        MotionStatechartPayloadKey.WAITING_FOR_CHILD: {goal.choosing_node._node_id: 0},
-    }
-
-    first_answers = client.answer(feedback=feedback)
-    repeated_answers = client.answer(feedback=feedback)
-
-    [message] = first_answers
-    assert repeated_answers == []
-    assert message.goal_id == 3
-    assert message.node_id == goal.choosing_node._node_id
-    assert message.first_node_index == len(goal.statechart.nodes) - 1
-    assert goal.choosing_node.children == [goal.statechart.nodes[-1]]

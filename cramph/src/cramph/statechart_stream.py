@@ -56,7 +56,8 @@ class StatechartUpdate(Message):
 
     change_block: StatechartChangeBlock | None = None
     """
-    The structure copy of a block of changes the statechart made, see
+    A block of changes the statechart made, as a structure copy from a copy that is
+    ticked, see
     :meth:`~cramph.statechart_changes.StatechartChangeBlock.create_structure_copy`.
     """
 
@@ -230,7 +231,12 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
             copies of :attr:`statechart` and what the :attr:`required_participants`
             contain now.
         """
-        updates = self.take_unpublished_change_blocks()
+        updates = self._create_updates(
+            change_blocks=[
+                block.create_structure_copy()
+                for block in self._take_unpublished_blocks()
+            ]
+        )
         node_states = ReportedNodeStates.from_statechart(
             statechart=self.statechart,
             tick_count=tick_count,
@@ -264,15 +270,32 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
         """
         :return: One update per block :attr:`statechart` made since the last call,
             without node states, each requiring what :meth:`take_unpublished_updates`
-            says.
+            says. The blocks are whole rather than structure copies, since the copies
+            that tick run the nodes they add.
+        """
+        return self._create_updates(change_blocks=self._take_unpublished_blocks())
+
+    def _take_unpublished_blocks(self) -> list[StatechartChangeBlock]:
+        """
+        :return: The blocks :attr:`statechart` made, rather than received, since the
+            last call.
         """
         change_blocks = self.statechart.structure_change_recorder.change_blocks
         made_blocks = [
-            block.create_structure_copy()
+            block
             for block in change_blocks[self.published_change_block_count :]
             if not block.was_received
         ]
         self.published_change_block_count = len(change_blocks)
+        return made_blocks
+
+    def _create_updates(
+        self, *, change_blocks: list[StatechartChangeBlock]
+    ) -> list[StatechartUpdate]:
+        """
+        :return: One update per block of `change_blocks`, without node states, each
+            requiring what :meth:`take_unpublished_updates` says.
+        """
         required_positions = self._required_positions()
         return [
             StatechartUpdate(
@@ -280,7 +303,7 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
                 required_positions=required_positions,
                 change_block=block,
             )
-            for block in made_blocks
+            for block in change_blocks
         ]
 
     def _required_positions(self) -> list[StreamPosition]:

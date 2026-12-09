@@ -19,12 +19,13 @@ from cramph.composites import (
     Sequence,
 )
 from cramph.context import StatechartContext
-from cramph.data_types import ObservationStateValue
+from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
 from cramph.executor import Executor, StatechartExecutor
 from cramph.monitors import CountTicks
 from cramph.nodes_for_testing import ConstTrueNode
 from cramph.reported_statechart import ReportedNodeStates
 from cramph.statechart import Statechart
+from cramph.statechart_changes import NodeAddition
 from krrood_synchronization.messages import ReceivedMessage, Sender, StreamPosition
 from semantic_digital_twin.world import World
 
@@ -665,6 +666,31 @@ def test_a_ticked_copy_applies_an_update_before_its_next_tick(
     assert structure(statechart=statechart) == structure(statechart=client.statechart)
 
 
+def test_a_ticked_copy_does_not_publish_back_a_block_it_applied(
+    statechart_context: StatechartContext,
+) -> None:
+    """
+    Applying the block compiles the ticked copy again, which publishes what it changed.
+    """
+    statechart = Statechart(context=statechart_context)
+    statechart.add_node(node=CountTicks(name="delay", ticks=10))
+    server = unstarted_synchronizer(node_name="server")
+    executor = StatechartExecutor(context=statechart_context, extensions=[server])
+    executor.compile(statechart=statechart)
+    client = synchronizer_of(
+        statechart=copy_from_document(statechart=statechart), node_name="client"
+    )
+    deliver(publisher=server, receiver=client)
+    client.statechart.add_node(node=node_arriving_at_once(name="added"))
+    client.publish_changes(tick_count=0)
+    deliver(publisher=client, receiver=server)
+
+    executor.tick()
+    deliver(publisher=server, receiver=client)
+
+    assert [node.name for node in client.statechart.nodes] == ["delay", "added"]
+
+
 def test_the_change_blocks_of_a_copy_are_published_without_node_states(
     statechart_context: StatechartContext,
 ) -> None:
@@ -681,6 +707,73 @@ def test_the_change_blocks_of_a_copy_are_published_without_node_states(
     updates = client.take_unpublished_change_blocks()
 
     assert [update.node_states for update in updates] == [None]
+
+
+# %% a copy choosing the children of the nodes its framework owns
+
+
+def test_a_child_chosen_on_a_copy_runs_on_the_copy_that_ticks(
+    statechart_context: StatechartContext,
+) -> None:
+    """
+    The copy that ticks leaves the choice to the framework owning the node, which makes
+    it on a copy of its own.
+    """
+    statechart_context.add_extension(
+        extension=ChildChooserAccess(
+            choosers=[
+                ChooserAnsweringInTurn(children=[node_arriving_at_once(name="chosen")])
+            ]
+        )
+    )
+    statechart = Statechart(context=statechart_context)
+    choosing_node = CompositeNodeChoosingItsChild(
+        name="statement", structuring_framework=Framework.CORAPLEX
+    )
+    statechart.add_node(node=choosing_node)
+    client = synchronizer_of(statechart=statechart, node_name="client")
+    running_context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
+    running_context.add_extension(extension=ChildChooserAccess(choosers=[]))
+    running = Statechart.from_json(
+        data=json.loads(json.dumps(statechart.to_json())), context=running_context
+    )
+    server = unstarted_synchronizer(node_name="server")
+    executor = StatechartExecutor(context=running_context, extensions=[server])
+    executor.compile(statechart=running)
+
+    for _ in range(5):
+        deliver(publisher=server, receiver=client)
+        statechart.choose_children_for_waiting_nodes(structure_owner=Framework.CORAPLEX)
+        client.publish_change_blocks()
+        deliver(publisher=client, receiver=server)
+        executor.tick()
+
+    running_choosing_node = running.get_node_by_id(node_id=choosing_node._node_id)
+    assert [child.name for child in running_choosing_node.chosen_children] == ["chosen"]
+    assert running_choosing_node.life_cycle_state == LifeCycleValue.SUCCEEDED
+
+
+def test_a_copy_that_is_not_ticked_publishes_the_nodes_it_adds_whole(
+    statechart_context: StatechartContext,
+) -> None:
+    """
+    The copies that tick run the nodes it adds, so they need more than their structure.
+    """
+    statechart = Statechart(context=statechart_context)
+    client = synchronizer_of(
+        statechart=copy_from_document(statechart=statechart), node_name="client"
+    )
+    added = CountTicks(name="added", ticks=3)
+    client.statechart.add_node(node=added)
+
+    [update] = client.take_unpublished_change_blocks()
+
+    [addition] = [
+        change
+        for change in update.change_block.changes
+        if isinstance(change, NodeAddition)
+    ]
+    assert addition.node is added
 
 
 # %% following one statechart after another

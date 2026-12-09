@@ -9,24 +9,16 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from time import sleep
 
-from typing_extensions import Any
-
 from json_msgs.action import JsonAction
-from json_msgs.action._json_action import (
-    JsonAction_FeedbackMessage,
-    JsonAction_Result,
-)
-from std_msgs.msg import String
+from json_msgs.action._json_action import JsonAction_Result
 from cramph.composites import ChildChooserAccess
 from cramph.context import ContextExtension, StatechartContext
+from cramph.data_types import Framework
 from cramph.executor import Executor, ExecutorExtension
 from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
 from cramph.statechart import Statechart
 from semantic_digital_twin.adapters.ros import background_node
-from giskardpy.middleware.ros2.child_choices import (
-    ChildChoiceClient,
-    child_choices_topic,
-)
+from giskardpy.middleware.ros2.child_choices import ChildChoiceClient
 from giskardpy.middleware.ros2.client_presence import ClientHeartbeatPublisher
 from giskardpy.middleware.ros2.exceptions import (
     GiskardStatechartUpdateNotReceivedError,
@@ -62,9 +54,9 @@ class GiskardClientExecutor(Executor):
 
     The statechart is built in :attr:`context`, whose world is kept in step with the
     world of Giskard, and follows the changes Giskard publishes while it runs it, see
-    :attr:`statechart_synchronizer`. The nodes of the statechart that choose their child
-    are answered with the :class:`~cramph.composites.ChildChooserAccess` of
-    :attr:`context`, if it has one.
+    :attr:`statechart_synchronizer`. This client chooses the children of its nodes that
+    choose their child, with the :class:`~cramph.composites.ChildChooserAccess` of
+    :attr:`context`, see :attr:`framework`.
 
     :param node_handle: node used to talk to Giskard
     :param giskard_node_name: node name of Giskard
@@ -79,6 +71,13 @@ class GiskardClientExecutor(Executor):
     When not given, it is built over :attr:`world` with what
     :class:`~giskardpy.motion_control.MotionControl` adds to a context, which the motion
     nodes need to expand.
+    """
+
+    framework: Framework = field(default=Framework.CORAPLEX, kw_only=True)
+    """
+    The framework this client owns every node choosing its child as that names no
+    structure owner, see :attr:`~cramph.node.CompositeNode.structure_owner`, so that
+    Giskard leaves their choices to this client.
     """
 
     node_handle: Node
@@ -211,10 +210,12 @@ class GiskardClientExecutor(Executor):
 
     def compile(self, *, statechart: Statechart) -> None:
         """
-        Does what :meth:`Executor.compile` does, follows the changes Giskard will
-        publish to `statechart`, then tells every extension that it is compiled.
+        Does what :meth:`Executor.compile` does, owns the nodes of `statechart` choosing
+        their child as :attr:`framework`, follows the changes Giskard will publish to
+        `statechart`, then tells every extension that it is compiled.
         """
         super().compile(statechart=statechart)
+        statechart.claim_unowned_choosing_nodes(framework=self.framework)
         self.statechart_synchronizer.start_synchronizing(statechart=statechart)
         self._notify_compiled()
 
@@ -253,74 +254,36 @@ class GiskardClientExecutor(Executor):
                 result = self._client.send_goal(goal=goal_message)
             else:
                 result = self._send_action_goal_choosing_children(
-                    child_chooser_access=child_chooser_access,
-                    goal_message=goal_message,
+                    goal_message=goal_message
                 )
             self._take_over_result(result=result)
         finally:
             self.finish_run()
 
     def _send_action_goal_choosing_children(
-        self, *, child_chooser_access: ChildChooserAccess, goal_message: JsonAction.Goal
+        self, *, goal_message: JsonAction.Goal
     ) -> JsonAction_Result:
         """
-        Send the goal, and answer every node Giskard reports as waiting for a child once
-        the compiled statechart holds what Giskard reports.
+        Send the goal, and choose the children of the nodes this client owns whenever a
+        feedback arrives, see :class:`ChildChoiceClient`.
 
         .. note:: The children are chosen in the thread that receives the feedback,
             while no change of Giskard is applied to the statechart.
 
-        :param child_chooser_access: holds the chooser of the children
         :param goal_message: the goal to send
         :return: result of the finished goal
         """
         client = ChildChoiceClient(
-            statechart=self.statechart,
-            child_chooser_access=child_chooser_access,
+            statechart_synchronizer=self.statechart_synchronizer,
             world_updates=self.world_updates,
-            required_position=self.world_updates.required_position(),
+            framework=self.framework,
         )
-        publisher = self.node_handle.create_publisher(
-            String, child_choices_topic(self.giskard_node_name), 10
+        return self._client.send_goal(
+            goal=goal_message,
+            feedback_callback=lambda feedback_message: client.answer(
+                feedback=json.loads(feedback_message.feedback.feedback)
+            ),
         )
-
-        def answer(feedback_message: JsonAction_FeedbackMessage) -> None:
-            """
-            Answer the nodes the feedback reports as waiting for a child, once the
-            statechart caught up with the changes the feedback reports.
-            """
-            feedback = json.loads(feedback_message.feedback.feedback)
-            if not self._holds_reported_changes(report=feedback):
-                return
-            with self.statechart_synchronizer.holding_updates_back():
-                choices = client.answer(feedback=feedback)
-            for choice in choices:
-                publisher.publish(String(data=json.dumps(choice.to_json())))
-
-        try:
-            return self._client.send_goal(goal=goal_message, feedback_callback=answer)
-        finally:
-            self.node_handle.destroy_publisher(publisher)
-
-    def _holds_reported_changes(self, *, report: dict[str, Any]) -> bool:
-        """
-        :param report: A feedback of the running goal.
-        :return: Whether the compiled statechart holds the changes Giskard reports to
-            have published to it.
-        :raises DivergedFromPublisherError: If a change Giskard published could not be
-            applied to the statechart.
-        """
-        position_json = report.get(MotionStatechartPayloadKey.STATECHART_POSITION)
-        if position_json is None:
-            return True
-        position = from_json(position_json)
-        self.statechart_synchronizer.apply_ready_messages()
-        divergence = self.statechart_synchronizer.divergence_from(
-            publisher=position.origin
-        )
-        if divergence is not None:
-            raise divergence
-        return self.statechart_synchronizer.has_caught_up_with(position=position)
 
     def _wait_for_statechart_update(self, *, position: StreamPosition | None) -> bool:
         """

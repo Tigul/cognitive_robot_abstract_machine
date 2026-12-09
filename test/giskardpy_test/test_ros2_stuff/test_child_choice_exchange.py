@@ -1,11 +1,10 @@
 """
-Tests for the exchange of child choices between a running statechart and the client's
+Tests for choosing the children of the nodes of a running statechart on the client's
 copy of it, see :mod:`giskardpy.middleware.ros2.child_choices`, without a ROS graph.
 """
 
 from __future__ import annotations
 
-from cramph.reported_statechart import ReportedStatechart, StatechartPayloadKey
 import json
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -21,33 +20,27 @@ from cramph.composites import (
     Sequence,
 )
 from cramph.context import StatechartContext
-from cramph.data_types import LifeCycleValue, ObservationStateValue
+from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
 from cramph.executor import StatechartExecutor
 from cramph.monitors import CountTicks
 from cramph.node import StatechartNode
 from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
+from cramph.reported_statechart import ReportedStatechart, StatechartPayloadKey
 from cramph.statechart import Statechart
-from cramph.statechart_changes import NodeAddition
-from giskardpy.middleware.ros2.child_choices import (
-    ChildChoiceClient,
-    ChildChoiceMessage,
-    ChildSentByClient,
-)
-from giskardpy.middleware.ros2.exceptions import (
-    GiskardWorldUpdateNotReceivedError,
-    StatechartOutOfStepError,
-)
-from giskardpy.middleware.ros2.feedback_publisher import (
-    ActionFeedbackPublisher,
-    MotionStatechartPayloadKey,
-)
+from giskardpy.middleware.ros2.child_choices import ChildChoiceClient
+from giskardpy.middleware.ros2.exceptions import GiskardWorldUpdateNotReceivedError
+from giskardpy.middleware.ros2.feedback_publisher import ActionFeedbackPublisher
 from giskardpy.middleware.ros2.world_updates import (
     ClientWorldUpdates,
     OutgoingWorldUpdates,
 )
-from krrood_synchronization.messages import MessageOrigin, Sender, StreamPosition
+from krrood_synchronization.messages import Sender
 from semantic_digital_twin.world import World
 
+from ...cramph_test.dataset.statechart_stream_mimics import (
+    SynchronizerPublishingIntoList,
+)
+from ...cramph_test.test_statechart.test_statechart_stream import deliver
 from .test_client_presence import SteppingClock
 from .test_motion_server import (
     PublicationProgressMimic,
@@ -77,21 +70,6 @@ class ActionServerRunningOneGoal:
 
     def send_feedback(self, *, message: Any) -> None:
         self.sent_feedback.append(message)
-
-
-@dataclass(kw_only=True)
-class WorldUpdatesCaughtUpOnDemand:
-    """
-    Stands in for the incoming world updates, catching up with a client when told to.
-    """
-
-    caught_up: bool = True
-    """
-    Whether every position asked about counts as applied.
-    """
-
-    def has_applied(self, *, position: StreamPosition) -> bool:
-        return self.caught_up
 
 
 @dataclass(kw_only=True)
@@ -286,8 +264,8 @@ class TwoChoosingNodes:
     def copy_in_context(self, *, context: StatechartContext) -> TwoChoosingNodes:
         """
         :param context: The context the copy is read in.
-        :return: A copy of these nodes, read from the structure of :attr:`statechart`
-            after a trip through a JSON string, as the other end of a goal reads it.
+        :return: A copy of these nodes, read from the document of :attr:`statechart`
+            after a trip through a JSON string, as Giskard reads a goal.
         """
         statechart = Statechart.from_json(
             data=json.loads(json.dumps(self.statechart.to_json())), context=context
@@ -304,22 +282,15 @@ class TwoChoosingNodes:
 @dataclass(kw_only=True)
 class ClientAndRunningStatechart:
     """
-    A client holding a copy of a statechart that runs elsewhere, and the two ends of the
-    exchange of child choices between them.
-    """
-
-    world_updates: WorldUpdatesCaughtUpOnDemand = field(
-        default_factory=WorldUpdatesCaughtUpOnDemand
-    )
-    """
-    Tells the running side whether its world contains what the client chose on.
+    A client holding a statechart and the copy of it that runs elsewhere, each kept in
+    step with the other by a synchronizer.
     """
 
     action_server: ActionServerRunningOneGoal = field(
         default_factory=ActionServerRunningOneGoal
     )
     """
-    Tells both ends which goal is running.
+    Sends the feedback of the running statechart.
     """
 
     client_chooser: ChildChooser = field(default_factory=ChooserGivingAFreshChild)
@@ -343,6 +314,22 @@ class ClientAndRunningStatechart:
     Tells how far the client's world caught up with the changes of the running side.
     """
 
+    running_synchronizer: SynchronizerPublishingIntoList = field(
+        default_factory=giskard_statechart_synchronizer
+    )
+    """
+    Keeps the running statechart in step with the client's.
+    """
+
+    client_synchronizer: SynchronizerPublishingIntoList = field(
+        default_factory=lambda: SynchronizerPublishingIntoList(
+            sender=Sender(node_name="client", process_id=0)
+        )
+    )
+    """
+    Keeps the client's statechart in step with the running one.
+    """
+
     outgoing_world_updates: OutgoingWorldUpdates = field(init=False)
     """
     Tells which changes of the running side's world its goal published.
@@ -358,39 +345,47 @@ class ClientAndRunningStatechart:
     Ticks the running statechart.
     """
 
-    running: TwoChoosingNodes = field(init=False)
-    """
-    The statechart that runs.
-    """
-
     copy: TwoChoosingNodes = field(init=False)
     """
-    The client's copy of the running statechart.
+    The client's statechart, whose nodes choosing their child the client owns.
     """
 
-    receiving_chooser: ChildSentByClient = field(init=False)
+    running: TwoChoosingNodes = field(init=False)
     """
-    Takes the client's choices on the running side.
+    The statechart that runs, read from the document of :attr:`copy`.
     """
 
     client: ChildChoiceClient = field(init=False)
     """
-    Chooses on the client's copy.
+    Chooses on the client's statechart.
     """
 
     def __post_init__(self) -> None:
         """
-        Wire the chooser that takes the client's choices into the running statechart,
-        and connect the feedback to the action server mimic.
+        Build the client's statechart, owning its choosing nodes as coraplex, and the
+        running one in a context of giskardpy that has no chooser.
         """
-        self.receiving_chooser = ChildSentByClient(
-            world_updates=self.world_updates, action_server=self.action_server
+        client_context = StatechartContext(world=World())
+        client_context.add_extension(
+            extension=ChildChooserAccess(choosers=[self.client_chooser])
         )
-        self.executor = StatechartExecutor(context=StatechartContext(world=World()))
-        self.executor.context.add_extension(
-            extension=ChildChooserAccess(choosers=[self.receiving_chooser])
+        self.copy = TwoChoosingNodes.in_context(context=client_context)
+        self.copy.statechart.claim_unowned_choosing_nodes(framework=Framework.CORAPLEX)
+        self.client_synchronizer.start_synchronizing(statechart=self.copy.statechart)
+        self.client = ChildChoiceClient(
+            statechart_synchronizer=self.client_synchronizer,
+            world_updates=self.client_world_updates,
+            framework=Framework.CORAPLEX,
         )
-        self.running = TwoChoosingNodes.in_context(context=self.executor.context)
+
+        running_context = StatechartContext(
+            world=World(), framework=Framework.GISKARDPY
+        )
+        running_context.add_extension(extension=ChildChooserAccess(choosers=[]))
+        self.running = self.copy.copy_in_context(context=running_context)
+        self.executor = StatechartExecutor(
+            context=running_context, extensions=[self.running_synchronizer]
+        )
         self.outgoing_world_updates = OutgoingWorldUpdates(
             world_synchronizer=self.running_side_publications
         )
@@ -399,30 +394,17 @@ class ClientAndRunningStatechart:
             action_server=self.action_server,
             outgoing_world_updates=self.outgoing_world_updates,
             node_states_publisher=giskard_node_states_publisher(),
-            statechart_synchronizer=giskard_statechart_synchronizer(),
-        )
-
-        client_context = StatechartContext(world=World())
-        client_context.add_extension(
-            extension=ChildChooserAccess(choosers=[self.client_chooser])
-        )
-        self.copy = self.running.copy_in_context(context=client_context)
-        self.client = ChildChoiceClient(
-            statechart=self.copy.statechart,
-            child_chooser_access=ChildChooserAccess(choosers=[self.client_chooser]),
-            world_updates=self.client_world_updates,
-            required_position=StreamPosition(
-                origin=MessageOrigin(sender=Sender(node_name="client", process_id=0)),
-                sequence_number=1,
-            ),
+            statechart_synchronizer=self.running_synchronizer,
         )
 
     def start(self) -> None:
         """
-        Accept the running statechart as a goal and compile it, which starts it.
+        Accept the running statechart as a goal and compile it, which starts it, and
+        publish the states its first tick reached, as the next tick would.
         """
         self.outgoing_world_updates.start_goal()
         self.executor.compile(statechart=self.running.statechart)
+        self.running_synchronizer.publish_changes(tick_count=self.executor.tick_count)
 
     def let_the_client_catch_up(self) -> None:
         """
@@ -432,45 +414,47 @@ class ClientAndRunningStatechart:
             self.running_side_publications.published_sequence_number
         )
 
-    def let_the_client_answer(self) -> list[ChildChoiceMessage]:
+    def let_the_client_answer(self) -> list[str]:
         """
-        Hand the feedback of the running statechart to the client and the client's
-        choices back, each as the JSON that travels between them.
+        Hand the updates and the feedback of the running statechart to the client, as
+        the JSON that travels between them, and the client's updates back.
 
-        :return: The choices the client sent.
+        :return: The names of the nodes of the client's statechart whose choice the
+            client made, in the order they joined it.
         """
+        deliver(publisher=self.running_synchronizer, receiver=self.client_synchronizer)
+        choosing_nodes = self.copy.statechart.get_nodes_by_type(
+            node_type=CompositeNodeChoosingItsChild
+        )
+        choices_before = {
+            node: (len(node.chosen_children), node.ran_out_of_children)
+            for node in choosing_nodes
+        }
         feedback = self.feedback_publisher.create_states()
         feedback[StatechartPayloadKey.GOAL_ID] = self.action_server.goal_id
-        sent_choices = [
-            ChildChoiceMessage.from_json(data=json.loads(json.dumps(choice.to_json())))
-            for choice in self.client.answer(feedback=json.loads(json.dumps(feedback)))
+        self.client.answer(feedback=json.loads(json.dumps(feedback)))
+        deliver(publisher=self.client_synchronizer, receiver=self.running_synchronizer)
+        return [
+            node.name
+            for node in choosing_nodes
+            if (len(node.chosen_children), node.ran_out_of_children)
+            != choices_before[node]
         ]
-        for choice in sent_choices:
-            self.receiving_chooser.receive(message=choice)
-        return sent_choices
 
-    def let_both_nodes_be_answered_before_any_choice_is_taken(self) -> None:
+    def run(self, *, ticks: int) -> None:
         """
-        Let the client answer both choosing nodes, the one starting first before the
-        other, while the running side cannot take a choice yet.
+        Let the client answer and the running side tick `ticks` times.
         """
-        self.world_updates.caught_up = False
-        choices = self.let_the_client_answer()
-        self.executor.tick()
-        choices += self.let_the_client_answer()
-        answered_nodes = [choice.node_id for choice in choices]
-        assert answered_nodes == [
-            self.copy.starting_first._node_id,
-            self.copy.starting_late._node_id,
-        ]
-        self.world_updates.caught_up = True
+        for _ in range(ticks):
+            self.let_the_client_answer()
+            self.executor.tick()
 
 
 @pytest.fixture()
 def exchange_before_start() -> ClientAndRunningStatechart:
     """
-    :return: A statechart that is about to run and a client answering its nodes waiting
-        for a child.
+    :return: A statechart that is about to run and a client choosing the children of
+        its nodes.
     """
     return ClientAndRunningStatechart()
 
@@ -480,105 +464,72 @@ def exchange(
     exchange_before_start: ClientAndRunningStatechart,
 ) -> ClientAndRunningStatechart:
     """
-    :return: A running statechart and a client answering its nodes waiting for a child.
+    :return: A running statechart and a client choosing the children of its nodes.
     """
     exchange_before_start.start()
     return exchange_before_start
 
 
-# %% choices are taken in the order the client made them
+def _names_of(nodes: list[StatechartNode]) -> list[str]:
+    """
+    :return: The name of every node of `nodes`, in order.
+    """
+    return [node.name for node in nodes]
 
 
-def test_choices_are_taken_in_the_order_the_client_made_them(
+# %% the running side runs what the client chose
+
+
+def test_the_running_side_holds_the_children_the_client_chose(
     exchange: ClientAndRunningStatechart,
 ) -> None:
-    exchange.let_both_nodes_be_answered_before_any_choice_is_taken()
+    exchange.run(ticks=5)
 
-    exchange.executor.tick()
-    exchange.executor.tick()
-
-    assert [node.name for node in exchange.running.statechart.nodes] == [
-        node.name for node in exchange.copy.statechart.nodes
-    ]
-    assert [child.name for child in exchange.running.starting_first.children] == [
-        child.name for child in exchange.copy.starting_first.children
-    ]
-    assert [child.name for child in exchange.running.starting_late.children] == [
-        child.name for child in exchange.copy.starting_late.children
-    ]
-
-
-def test_the_choices_the_running_side_takes_count_as_received(
-    exchange: ClientAndRunningStatechart,
-) -> None:
-    """
-    The client's copy already holds the nodes a choice adds, so the running side must
-    not publish them back to it.
-    """
-    change_blocks = exchange.running.statechart.structure_change_recorder.change_blocks
-    exchange.let_both_nodes_be_answered_before_any_choice_is_taken()
-    block_count = len(change_blocks)
-
-    exchange.executor.tick()
-    exchange.executor.tick()
-
-    taking_blocks = [
-        block
-        for block in change_blocks[block_count:]
-        if any(isinstance(change, NodeAddition) for change in block.changes)
-    ]
-    assert [block.was_received for block in taking_blocks] == [True] * len(
-        taking_blocks
+    assert _names_of(exchange.running.statechart.nodes) == _names_of(
+        exchange.copy.statechart.nodes
     )
-    assert len(taking_blocks) > 0
-
-
-def test_a_choice_made_later_waits_for_the_one_made_before_it(
-    exchange: ClientAndRunningStatechart,
-) -> None:
-    exchange.let_both_nodes_be_answered_before_any_choice_is_taken()
-
-    assert not exchange.receiving_chooser.has_choice_for(
-        node=exchange.running.starting_late
+    assert _names_of(exchange.running.starting_first.chosen_children) == _names_of(
+        exchange.copy.starting_first.chosen_children
+    )
+    assert _names_of(exchange.running.starting_late.chosen_children) == _names_of(
+        exchange.copy.starting_late.chosen_children
     )
 
 
-# %% a choice out of step is still rejected
+def test_the_running_side_runs_the_children_the_client_chose(
+    exchange: ClientAndRunningStatechart,
+) -> None:
+    exchange.run(ticks=8)
+
+    assert [
+        exchange.running.starting_first.life_cycle_state,
+        exchange.running.starting_late.life_cycle_state,
+    ] == [LifeCycleValue.SUCCEEDED, LifeCycleValue.SUCCEEDED]
 
 
-def test_a_choice_skipping_nodes_the_statechart_never_got_is_rejected(
+def test_the_running_side_leaves_the_choice_to_the_client(
     exchange: ClientAndRunningStatechart,
 ) -> None:
     """
-    A choice whose first node would not join right after the nodes the running side
-    holds stops the running side.
+    The running side has no chooser, so choosing there would raise.
     """
-    waiting_node = exchange.running.starting_first
-    exchange.receiving_chooser.receive(
-        message=ChildChoiceMessage(
-            goal_id=exchange.action_server.goal_id,
-            node_id=waiting_node._node_id,
-            first_node_index=len(exchange.running.statechart.nodes) + 1,
-            nodes={},
-        )
-    )
-
-    with pytest.raises(StatechartOutOfStepError):
+    for _ in range(3):
         exchange.executor.tick()
 
+    assert exchange.running.starting_first.is_waiting_for_a_child
 
-def test_a_choice_made_after_one_whose_node_ended_untaken_is_rejected(
-    exchange_before_start: ClientAndRunningStatechart,
+
+def test_the_client_chooses_for_a_waiting_node_once(
+    exchange: ClientAndRunningStatechart,
 ) -> None:
-    exchange = exchange_before_start
-    ended_node = exchange.running.starting_first
-    ended_node.interrupt_condition = exchange.running.delay.is_succeeded
-    exchange.start()
-    exchange.let_both_nodes_be_answered_before_any_choice_is_taken()
-    assert ended_node.life_cycle_state == LifeCycleValue.INTERRUPTED
+    """
+    The feedback repeats while the running side has not applied the choice yet.
+    """
+    first_answer = exchange.let_the_client_answer()
+    repeated_answer = exchange.let_the_client_answer()
 
-    with pytest.raises(StatechartOutOfStepError):
-        exchange.executor.tick()
+    assert first_answer == [exchange.copy.starting_first.name]
+    assert repeated_answer == []
 
 
 # %% the failure monitors of a child travel with it
@@ -592,9 +543,7 @@ def test_the_running_side_gives_up_on_a_child_the_client_handed_failure_monitors
     )
     exchange.start()
 
-    for _ in range(10):
-        exchange.let_the_client_answer()
-        exchange.executor.tick()
+    exchange.run(ticks=10)
 
     choosing_node = exchange.running.starting_first
     undecided, succeeding = choosing_node.chosen_children
@@ -611,16 +560,16 @@ def test_the_client_chooses_only_once_its_world_holds_the_changes_of_the_goal(
 ) -> None:
     """
     A choice reads the client's world, which learns of a change of the running side, a
-    body attached to a gripper, say, on another channel than the request to choose.
+    body attached to a gripper, say, on another channel than the statechart's.
     """
     exchange.running_side_publications.publish_one_update()
 
     answered_before_catching_up = exchange.let_the_client_answer()
     exchange.let_the_client_catch_up()
-    [answer] = exchange.let_the_client_answer()
+    answered = exchange.let_the_client_answer()
 
     assert answered_before_catching_up == []
-    assert answer.node_id == exchange.copy.starting_first._node_id
+    assert answered == [exchange.copy.starting_first.name]
 
 
 def test_the_client_does_not_wait_for_changes_published_before_the_goal(
@@ -634,9 +583,9 @@ def test_the_client_does_not_wait_for_changes_published_before_the_goal(
     exchange.running_side_publications.publish_one_update()
     exchange.start()
 
-    [answer] = exchange.let_the_client_answer()
+    answered = exchange.let_the_client_answer()
 
-    assert answer.node_id == exchange.copy.starting_first._node_id
+    assert answered == [exchange.copy.starting_first.name]
 
 
 def test_a_client_whose_world_does_not_catch_up_reports_it(
@@ -668,9 +617,9 @@ def test_a_client_catching_up_just_behind_the_running_side_keeps_waiting(
         exchange.let_the_client_catch_up()
         clock.advance(seconds=exchange.client_world_updates.timeout.total_seconds() / 2)
 
-    [answer] = exchange.let_the_client_answer()
+    answered = exchange.let_the_client_answer()
 
-    assert answer.node_id == exchange.copy.starting_first._node_id
+    assert answered == [exchange.copy.starting_first.name]
 
 
 def test_a_change_that_never_reaches_the_client_is_reported_while_later_ones_follow(
@@ -693,12 +642,12 @@ def test_a_change_that_never_reaches_the_client_is_reported_while_later_ones_fol
     assert raised.value.awaited_sequence_number == lost_change
 
 
-def test_the_client_does_not_wait_for_changes_while_it_has_nothing_to_answer(
+def test_the_client_does_not_wait_for_changes_while_no_node_of_it_waits(
     exchange: ClientAndRunningStatechart,
 ) -> None:
     """
-    Only a choice reads the client's world, so a feedback repeating a request that was
-    already answered does not need it to be up to date.
+    Only a choice reads the client's world, so a feedback arriving while no node waits
+    for a child does not need it to be up to date.
     """
     exchange.let_the_client_answer()
     exchange.client_world_updates.timeout = timedelta(0)
@@ -714,7 +663,7 @@ def test_the_running_side_asks_again_while_a_node_waits_for_a_child(
     exchange: ClientAndRunningStatechart,
 ) -> None:
     """
-    A client that could not answer yet is only asked again by another feedback, which is
+    A client that could not choose yet is only asked again by another feedback, which is
     otherwise sent only when the states change.
     """
     exchange.feedback_publisher.child_request_repeat_period = 0.0
@@ -734,60 +683,6 @@ def test_the_running_side_asks_again_only_once_the_repeat_period_passed(
     exchange.feedback_publisher.publish_if_changed()
 
     assert len(exchange.action_server.sent_feedback) == 1
-
-
-# %% the statechart rebuilt from the feedback
-
-
-def statechart_rebuilt_from_the_feedback(
-    *, exchange: ClientAndRunningStatechart
-) -> Statechart:
-    """
-    Reports the structure, lets both nodes take their child and reports again.
-
-    :return: The statechart rebuilt from every feedback sent.
-    """
-    exchange.feedback_publisher.publish_structure()
-    exchange.let_both_nodes_be_answered_before_any_choice_is_taken()
-    exchange.executor.tick()
-    exchange.executor.tick()
-    exchange.feedback_publisher.publish()
-
-    reported_statechart = ReportedStatechart()
-    for message in exchange.action_server.sent_feedback:
-        reported_statechart.take_over(payload=json.loads(message.feedback))
-    return reported_statechart.statechart
-
-
-def test_the_statechart_rebuilt_from_the_feedback_holds_the_children_that_joined(
-    exchange: ClientAndRunningStatechart,
-) -> None:
-    """
-    The children both nodes took join the rebuilt statechart in the same order.
-    """
-    rebuilt_statechart = statechart_rebuilt_from_the_feedback(exchange=exchange)
-
-    assert [node.name for node in rebuilt_statechart.nodes] == [
-        node.name for node in exchange.running.statechart.nodes
-    ]
-
-
-def test_the_statechart_rebuilt_from_the_feedback_reads_the_conditions_of_the_running_one(
-    exchange: ClientAndRunningStatechart,
-) -> None:
-    """
-    Taking a child also changes the conditions of nodes that joined before it, such as
-    the node that took it.
-    """
-    rebuilt_statechart = statechart_rebuilt_from_the_feedback(exchange=exchange)
-
-    assert [
-        [str(condition) for condition in node.conditions]
-        for node in rebuilt_statechart.nodes
-    ] == [
-        [str(condition) for condition in node.conditions]
-        for node in exchange.running.statechart.nodes
-    ]
 
 
 def test_the_running_side_repeats_nothing_while_no_node_waits_for_a_child() -> None:
@@ -820,6 +715,58 @@ def test_the_running_side_repeats_nothing_while_no_node_waits_for_a_child() -> N
     assert len(action_server.sent_feedback) == 1
 
 
+# %% the statechart rebuilt from the feedback
+
+
+def statechart_rebuilt_from_the_feedback(
+    *, exchange: ClientAndRunningStatechart
+) -> Statechart:
+    """
+    Reports the structure, lets both nodes take their child and reports again.
+
+    :return: The statechart rebuilt from every feedback sent.
+    """
+    exchange.feedback_publisher.publish_structure()
+    exchange.run(ticks=3)
+    exchange.feedback_publisher.publish()
+
+    reported_statechart = ReportedStatechart()
+    for message in exchange.action_server.sent_feedback:
+        reported_statechart.take_over(payload=json.loads(message.feedback))
+    return reported_statechart.statechart
+
+
+def test_the_statechart_rebuilt_from_the_feedback_holds_the_children_that_joined(
+    exchange: ClientAndRunningStatechart,
+) -> None:
+    """
+    The children both nodes took join the rebuilt statechart in the same order.
+    """
+    rebuilt_statechart = statechart_rebuilt_from_the_feedback(exchange=exchange)
+
+    assert _names_of(rebuilt_statechart.nodes) == _names_of(
+        exchange.running.statechart.nodes
+    )
+
+
+def test_the_statechart_rebuilt_from_the_feedback_reads_the_conditions_of_the_running_one(
+    exchange: ClientAndRunningStatechart,
+) -> None:
+    """
+    Taking a child also changes the conditions of nodes that joined before it, such as
+    the node that took it.
+    """
+    rebuilt_statechart = statechart_rebuilt_from_the_feedback(exchange=exchange)
+
+    assert [
+        [str(condition) for condition in node.conditions]
+        for node in rebuilt_statechart.nodes
+    ] == [
+        [str(condition) for condition in node.conditions]
+        for node in exchange.running.statechart.nodes
+    ]
+
+
 # %% a parallel arriving with the children of its branches chosen
 
 
@@ -829,16 +776,18 @@ def _run_reporting_the_waiting_nodes(
     """
     Let the client answer and the running side tick `ticks` times.
 
-    :return: The names of every node of the running side that was reported waiting for a
-        child.
+    :return: The names of every node of the running side that waited for a child of the
+        client before a tick.
     """
     reported = set()
     for _ in range(ticks):
-        feedback = exchange.feedback_publisher.create_states()
-        reported |= {
-            exchange.running.statechart.get_node_by_id(node_id=node_id).name
-            for node_id in feedback[MotionStatechartPayloadKey.WAITING_FOR_CHILD]
-        }
+        reported |= set(
+            _names_of(
+                exchange.running.statechart.nodes_waiting_for_a_child(
+                    structure_owner=Framework.CORAPLEX
+                )
+            )
+        )
         exchange.let_the_client_answer()
         exchange.executor.tick()
     return reported

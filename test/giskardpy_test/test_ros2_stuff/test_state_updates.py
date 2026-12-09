@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 import numpy as np
 import pytest
 
-from cramph.composites import ChildChooserAccess
 from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.monitors import CountSimulationTimeSeconds
@@ -17,22 +16,14 @@ from cramph.reported_statechart import NodeStatesReceiver
 from cramph.state_history import StateHistory, StateHistoryObserver
 from cramph.statechart import Statechart
 from giskardpy.middleware.ros2.action_server import GoalOutcome
-from giskardpy.middleware.ros2.child_choices import (
-    ChildChoiceClient,
-    ChildChoiceMessage,
-    ChildSentByClient,
-)
 from giskardpy.middleware.ros2.motion_goal import MotionGoal
 from giskardpy.motion_statechart.graph_node import EndMotion
 from krrood_synchronization.messages import Sender
 from semantic_digital_twin.input_synchronization import InputSynchronizer
 from semantic_digital_twin.world import World
 
-from .test_child_choices import (
-    ChooserAnsweringInTurn,
-    ChoosingGoal,
-    client_world_updates,
-)
+from ...cramph_test.test_statechart.test_statechart_stream import deliver
+from .test_child_choices import ChoosingGoal, choosing_motion_server
 from .test_motion_server import (
     GoalQueueMimic,
     MotionServerFixture,
@@ -76,8 +67,7 @@ class ObserverRecordingLifeCycles(StateHistoryObserver):
 class ClientFollowingTheStates(InputSynchronizer):
     """
     Stands in for a client that follows the states of the running goal in every
-    feedback, and answers the nodes waiting for a child after that, as the client of
-    Giskard does, from inside the control loop.
+    feedback, from inside the control loop.
     """
 
     statechart: Statechart | None = None
@@ -88,16 +78,6 @@ class ClientFollowingTheStates(InputSynchronizer):
     action_server: GoalQueueMimic | None = None
     """
     The action server whose feedback is read.
-    """
-
-    child_choice_client: ChildChoiceClient | None = None
-    """
-    Decides the children to send, None for a goal without nodes choosing a child.
-    """
-
-    server_chooser: ChildSentByClient | None = None
-    """
-    The server side the choices are sent to.
     """
 
     node_states_receiver: NodeStatesReceiver = field(
@@ -126,14 +106,6 @@ class ClientFollowingTheStates(InputSynchronizer):
         self.node_states_receiver.take_over_node_states(
             payload=feedback, statechart=self.statechart
         )
-        if self.child_choice_client is None:
-            return
-        for choice in self.child_choice_client.answer(feedback=feedback):
-            self.server_chooser.receive(
-                message=ChildChoiceMessage.from_json(
-                    data=json.loads(json.dumps(choice.to_json()))
-                )
-            )
 
 
 # %% following a running goal
@@ -174,46 +146,25 @@ def test_the_client_sees_a_node_run_before_the_goal_ends(
 
 
 def test_the_client_follows_a_child_it_chose_once_giskard_runs_it(
-    motion_server: MotionServerFixture,
+    choosing_motion_server: MotionServerFixture,
 ) -> None:
     """
     The life cycle states of a client that chose a child end equal to those of Giskard.
     """
-    motion_server.executor.context.add_extension(
-        extension=ChildChooserAccess(
-            choosers=[
-                ChildSentByClient(
-                    world_updates=motion_server.world_updates,
-                    action_server=motion_server.action_server,
-                )
-            ]
-        )
+    goal = ChoosingGoal.ending_when(
+        end_node_factory=EndMotion.when_true,
+        children=[CountSimulationTimeSeconds(seconds=0.1)],
     )
-    goal = ChoosingGoal.ending_when(end_node_factory=EndMotion.when_true)
-    child = CountSimulationTimeSeconds(seconds=0.1)
-    following = ClientFollowingTheStates(
-        world=motion_server.executor.context.world,
-        statechart=goal.statechart,
-        action_server=motion_server.action_server,
-        child_choice_client=ChildChoiceClient(
-            statechart=goal.statechart,
-            child_chooser_access=ChildChooserAccess(
-                choosers=[ChooserAnsweringInTurn(children=[child])]
-            ),
-            world_updates=client_world_updates(),
-        ),
-        server_chooser=motion_server.executor.context.require_extension(
-            extension_type=ChildChooserAccess
-        ).choosers[0],
+    choosing = goal.let_a_client_choose(motion_server=choosing_motion_server)
+
+    choosing_motion_server.motion_server.run_idle_cycle()
+    deliver(
+        publisher=choosing_motion_server.statechart_synchronizer,
+        receiver=choosing.client.statechart_synchronizer,
     )
-    motion_server.control_loop.inputs.synchronizers.append(following)
-    motion_server.action_server.goal_json = goal.goal_json()
 
-    motion_server.motion_server.run_idle_cycle()
-    following.apply()
-
-    assert motion_server.action_server.outcome == GoalOutcome.SUCCEEDED
+    assert choosing_motion_server.action_server.outcome == GoalOutcome.SUCCEEDED
     assert np.array_equal(
         goal.statechart.life_cycle_state.data,
-        motion_server.executor.statechart.life_cycle_state.data,
+        choosing_motion_server.executor.statechart.life_cycle_state.data,
     )

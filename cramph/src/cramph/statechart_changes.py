@@ -684,13 +684,12 @@ class StatechartChangeBlock(SubclassJSONSerializer):
         :param statechart: A statechart holding the same nodes as the one the changes
             were made to, before they were made.
         """
-        change_blocks = statechart.structure_change_recorder.change_blocks
-        block_count = len(change_blocks)
+        takes_them_in_alone = statechart._open_modifications == 0
         with statechart.modify():
             for change in self.changes:
                 change.apply(statechart=statechart)
-        for received_block in change_blocks[block_count:]:
-            received_block.was_received = True
+            if takes_them_in_alone:
+                statechart.structure_change_recorder.mark_open_block_received()
 
     def create_structure_copy(self) -> StatechartChangeBlock:
         """

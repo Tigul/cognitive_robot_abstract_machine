@@ -7,9 +7,10 @@ them.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 
 import pytest
-from typing_extensions import Any
+from typing_extensions import Any, Self
 
 from cramph.composites import (
     ChildChooserAccess,
@@ -430,3 +431,110 @@ def test_a_framework_that_does_not_own_the_children_cannot_give_up() -> None:
 
     with pytest.raises(ChildrenOwnedByAnotherFrameworkError):
         choosing_node.give_up()
+
+
+# %% choosing on a copy that another framework ticks
+
+
+@dataclass(kw_only=True)
+class NodesOfTwoFrameworksWaiting:
+    """
+    A node coraplex owns and a node giskardpy owns, both waiting for a child in a
+    statechart that names no framework.
+    """
+
+    owned_by_coraplex: CompositeNodeChoosingItsChild
+    """
+    The node whose children coraplex chooses.
+    """
+
+    owned_by_giskardpy: CompositeNodeChoosingItsChild
+    """
+    The node whose children giskardpy chooses.
+    """
+
+    @classmethod
+    def asking(cls, *, chooser: ChooserAnsweringInTurn) -> Self:
+        """
+        :param chooser: Answers only once both nodes wait for a child.
+        """
+        context = StatechartContext(world=World())
+        context.add_extension(extension=ChildChooserAccess(choosers=[chooser]))
+        statechart = Statechart(context=context)
+        waiting = cls(
+            owned_by_coraplex=CompositeNodeChoosingItsChild(
+                name="coraplex's", structuring_framework=Framework.CORAPLEX
+            ),
+            owned_by_giskardpy=CompositeNodeChoosingItsChild(
+                name="giskardpy's", structuring_framework=Framework.GISKARDPY
+            ),
+        )
+        statechart.add_nodes(
+            nodes=[waiting.owned_by_coraplex, waiting.owned_by_giskardpy]
+        )
+        # A count below zero never reaches zero, so the nodes wait while it compiles.
+        chooser.unanswered_questions = -1
+        StatechartExecutor(context=context).compile(statechart=statechart)
+        chooser.unanswered_questions = 0
+        return waiting
+
+
+def test_a_framework_chooses_the_children_only_of_the_nodes_it_owns() -> None:
+    chooser = ChooserAnsweringInTurn(children=[step(name="chosen")])
+    waiting = NodesOfTwoFrameworksWaiting.asking(chooser=chooser)
+
+    waiting.owned_by_coraplex.statechart.choose_children_for_waiting_nodes(
+        structure_owner=Framework.CORAPLEX
+    )
+
+    assert [child.name for child in waiting.owned_by_coraplex.chosen_children] == [
+        "chosen"
+    ]
+    assert waiting.owned_by_giskardpy.is_waiting_for_a_child
+
+
+def test_the_nodes_waiting_for_a_child_are_those_of_their_structure_owner() -> None:
+    waiting = NodesOfTwoFrameworksWaiting.asking(
+        chooser=ChooserAnsweringInTurn(children=[])
+    )
+
+    waiting_nodes = waiting.owned_by_coraplex.statechart.nodes_waiting_for_a_child(
+        structure_owner=Framework.CORAPLEX
+    )
+
+    assert waiting_nodes == [waiting.owned_by_coraplex]
+
+
+def test_a_node_choosing_its_child_that_joins_with_a_choice_is_owned_by_the_chooser() -> (
+    None
+):
+    """
+    Its children are chosen where the choice that added it was made.
+    """
+    joining = CompositeNodeChoosingItsChild(name="joining")
+    waiting = NodesOfTwoFrameworksWaiting.asking(
+        chooser=ChooserAnsweringInTurn(children=[Sequence(nodes=[joining])])
+    )
+
+    waiting.owned_by_coraplex.statechart.choose_children_for_waiting_nodes(
+        structure_owner=Framework.CORAPLEX
+    )
+
+    assert joining.structure_owner == Framework.CORAPLEX
+
+
+def test_claiming_the_nodes_choosing_their_child_leaves_those_owned_already() -> None:
+    statechart = statechart_of(framework=None)
+    statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
+    unowned = CompositeNodeChoosingItsChild(name="unowned")
+    owned = CompositeNodeChoosingItsChild(
+        name="owned", structuring_framework=Framework.GISKARDPY
+    )
+    statechart.add_nodes(nodes=[unowned, owned])
+
+    statechart.claim_unowned_choosing_nodes(framework=Framework.CORAPLEX)
+
+    assert [unowned.structure_owner, owned.structure_owner] == [
+        Framework.CORAPLEX,
+        Framework.GISKARDPY,
+    ]

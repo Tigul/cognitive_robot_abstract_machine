@@ -15,14 +15,14 @@ from json_msgs.action import JsonAction
 from typing_extensions import Iterator
 
 from cramph.composites import (
-    ChildChooser,
     ChildChooserAccess,
     CompositeNodeChoosingItsChild,
 )
 from cramph.context import StatechartContext
+from cramph.data_types import Framework
 from cramph.executor import Executor, ExecutorExtension, StatechartExecutor
 from cramph.monitors import CountTicks
-from cramph.node import EndStatechart, StatechartNode
+from cramph.node import EndStatechart
 from cramph.reported_statechart import StatechartPayloadKey
 from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
 from cramph.statechart import Statechart
@@ -118,6 +118,11 @@ class ServerRunningTheGoalOnTheTopic:
     The thread serving the goal.
     """
 
+    running: Statechart | None = field(init=False, default=None)
+    """
+    The statechart of the goal this server runs, once the goal arrived.
+    """
+
     def __post_init__(self) -> None:
         self.topic = StatechartTopic(node=background_node.get_node())
         self.thread = Thread(target=self._serve, daemon=True)
@@ -168,27 +173,12 @@ class ServerRunningTheGoalOnTheTopic:
 
 
 @dataclass(kw_only=True)
-class ChooserWaitingForTheClient(ChildChooser[CompositeNodeChoosingItsChild]):
-    """
-    Never has a choice, so a node it chooses for keeps waiting for the client.
-    """
-
-    def has_choice_for(self, *, node: CompositeNodeChoosingItsChild) -> bool:
-        return False
-
-    def choose_child(
-        self, *, node: CompositeNodeChoosingItsChild
-    ) -> StatechartNode | None:
-        return None
-
-
-@dataclass(kw_only=True)
 class ServerAskingForAChild:
     """
-    Stands in for Giskard while the choosing node of the goal waits for the client to
-    choose its child: compiles the statechart of the goal, publishing its changes on the
-    statechart topic, repeats a feedback naming the node as waiting and a position of
-    that stream, then aborts the goal.
+    Stands in for Giskard while the choosing node of the goal waits for the client: runs
+    the goal's first tick as giskardpy on the statechart topic, repeats a feedback
+    naming a position of that stream, takes in what the client published, then aborts
+    the goal.
     """
 
     action_server: ActionServerHandler
@@ -251,10 +241,8 @@ class ServerAskingForAChild:
         while not self.action_server.has_goal() and monotonic() < deadline:
             sleep(self.feedback_interval.total_seconds())
         self.action_server.accept_goal()
-        context = StatechartContext(world=World())
-        context.add_extension(
-            extension=ChildChooserAccess(choosers=[ChooserWaitingForTheClient()])
-        )
+        context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
+        context.add_extension(extension=ChildChooserAccess(choosers=[]))
         running = Statechart.from_json(
             data=json.loads(json.dumps(self.statechart.to_json())), context=context
         )
@@ -267,9 +255,7 @@ class ServerAskingForAChild:
         StatechartExecutor(context=running.context, extensions=[synchronizer]).compile(
             statechart=running
         )
-        [choosing_node] = running.get_nodes_by_type(
-            node_type=CompositeNodeChoosingItsChild
-        )
+        synchronizer.publish_changes(tick_count=0)
         position = StreamPosition(
             origin=synchronizer.origin,
             sequence_number=synchronizer.published_sequence_number + self.updates_lost,
@@ -278,9 +264,6 @@ class ServerAskingForAChild:
             feedback=json.dumps(
                 {
                     StatechartPayloadKey.GOAL_ID: self.action_server.goal_id,
-                    MotionStatechartPayloadKey.WAITING_FOR_CHILD: {
-                        choosing_node._node_id: len(choosing_node.children)
-                    },
                     MotionStatechartPayloadKey.STATECHART_POSITION: to_json(position),
                 }
             )
@@ -289,6 +272,8 @@ class ServerAskingForAChild:
         while monotonic() < feedback_deadline:
             self.action_server.send_feedback(message=feedback)
             sleep(self.feedback_interval.total_seconds())
+        synchronizer.apply_ready_messages()
+        self.running = running
         self.action_server.outcome = GoalOutcome.ABORTED
         self.action_server.result_message = JsonAction.Result(result=json.dumps({}))
         self.action_server.send_result()
@@ -536,7 +521,10 @@ def test_the_client_chooses_a_child_once_its_copy_holds_what_giskard_reports(
         client_with_a_choosing_node.executor.execute()
     server.close()
 
-    assert client_with_a_choosing_node.chooser.children == []
+    [running_node] = server.running.get_nodes_by_type(
+        node_type=CompositeNodeChoosingItsChild
+    )
+    assert [child.name for child in running_node.chosen_children] == ["chosen"]
 
 
 def test_the_client_chooses_no_child_while_its_copy_lacks_what_giskard_reports(
@@ -558,6 +546,10 @@ def test_the_client_chooses_no_child_while_its_copy_lacks_what_giskard_reports(
     server.close()
 
     assert client_with_a_choosing_node.chooser.children == children_before
+    [running_node] = server.running.get_nodes_by_type(
+        node_type=CompositeNodeChoosingItsChild
+    )
+    assert running_node.chosen_children == []
 
 
 def test_a_copy_that_diverged_from_giskard_fails_the_goal_with_the_divergence(

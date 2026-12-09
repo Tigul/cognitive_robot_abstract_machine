@@ -8,24 +8,16 @@ import logging
 import os
 from dataclasses import dataclass, field
 
-import json
-
 from typing_extensions import Callable, Self
 
 import rclpy
 from json_msgs.action import JsonAction
 from rclpy.node import Node
-from std_msgs.msg import String
 from sqlalchemy.orm import sessionmaker
 
 from giskardpy.exceptions import NoControlledJointsError
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
-from giskardpy.middleware.ros2.child_choices import (
-    ChildChoiceMessage,
-    ChildSentByClient,
-    child_choices_topic,
-)
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from cramph.reported_statechart import NodeStatesPublisher
@@ -67,6 +59,7 @@ from giskardpy.motion_control import MotionControl, WorldStateTrajectoryRecordin
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
 from cramph.composites import ChildChooserAccess
 from cramph.context import StatechartContext
+from cramph.data_types import Framework
 from cramph.executor import StatechartExecutor
 from giskardpy.motion_statechart.debug_expression_publisher import (
     DebugExpressionPublishing,
@@ -211,10 +204,14 @@ class Giskard:
             appends_every_tick=False
         )
         self.world = self.world_source.create_world()
+        context = StatechartContext(world=self.world, framework=Framework.GISKARDPY)
+        # The client owns the nodes of its goals that choose their child, so Giskard
+        # has no chooser and leaves them waiting for the client's choices.
+        context.add_extension(extension=ChildChooserAccess(choosers=[]))
         with self.world.modify_world():
             clear_memoization_cache(self.world)
             self.executor = StatechartExecutor(
-                context=StatechartContext(world=self.world),
+                context=context,
                 pacer=self.robot_interface_config.create_pacer(),
                 extensions=[
                     RosNodeAccess(ros_node=background_node.get_node()),
@@ -266,9 +263,6 @@ class Giskard:
             world_synchronizer=self.world_synchronizer,
             model_reload_synchronizer=self.model_reload_synchronizer,
         )
-        self.receive_child_choices(
-            world_updates=world_updates, action_server=action_server
-        )
         control_loop = ControlLoop(
             executor=self.executor,
             action_server=action_server,
@@ -292,29 +286,6 @@ class Giskard:
             debug_expression_publishing=self.debug_expression_publishing,
             trajectory_recording=self.trajectory_recording,
             statechart_synchronizer=statechart_synchronizer,
-        )
-
-    def receive_child_choices(
-        self, *, world_updates: IncomingWorldUpdates, action_server: ActionServerHandler
-    ) -> None:
-        """
-        Let the nodes of a goal that choose their child run the children the client
-        sends for them.
-        """
-        chooser = ChildSentByClient(
-            world_updates=world_updates, action_server=action_server
-        )
-        self.executor.context.add_extension(
-            extension=ChildChooserAccess(choosers=[chooser])
-        )
-        node = background_node.get_node()
-        node.create_subscription(
-            String,
-            child_choices_topic(node.get_name()),
-            lambda message: chooser.receive(
-                message=ChildChoiceMessage.from_json(data=json.loads(message.data))
-            ),
-            10,
         )
 
     def setup_world_model_ros_interface(self):

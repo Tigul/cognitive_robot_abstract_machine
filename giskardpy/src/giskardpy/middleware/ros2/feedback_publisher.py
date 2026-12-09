@@ -30,12 +30,6 @@ class MotionStatechartPayloadKey(StrEnum):
     :class:`~cramph.reported_statechart.StatechartPayloadKey`.
     """
 
-    WAITING_FOR_CHILD = "waiting_for_child"
-    """
-    The nodes waiting for the client to choose their child, by node id, each with the
-    number of children it already holds.
-    """
-
     PUBLISHED_POSITION = "published_position"
     """
     The position Giskard's world published its changes up to while the goal ran, which
@@ -86,7 +80,8 @@ class ActionFeedbackPublisher:
     child_request_repeat_period: float = 0.1
     """
     Seconds after which the feedback is sent again while a node waits for a child, so
-    that a client that could not choose yet is asked again.
+    that a client that could not choose yet is asked again, see
+    :class:`~giskardpy.middleware.ros2.child_choices.ChildChoiceClient`.
     """
 
     last_history_length: int = field(init=False, default=-1)
@@ -186,9 +181,8 @@ class ActionFeedbackPublisher:
 
     def create_states(self) -> dict[str, Any]:
         """
-        Collect the states of the nodes of the motion statechart, the nodes waiting for
-        a child, and how far the changes of the goal's world and statechart were
-        published.
+        Collect the states of the nodes of the motion statechart, and how far the
+        changes of the goal's world and statechart were published.
         """
         motion_statechart = self.executor.statechart
         states = {
@@ -197,10 +191,6 @@ class ActionFeedbackPublisher:
                     statechart=motion_statechart, tick_count=self.executor.tick_count
                 )
             ),
-            MotionStatechartPayloadKey.WAITING_FOR_CHILD: {
-                node._node_id: len(node.children)
-                for node in self._nodes_waiting_for_a_child()
-            },
         }
         published_position = self.outgoing_world_updates.published_position_of_goal()
         if published_position is not None:
