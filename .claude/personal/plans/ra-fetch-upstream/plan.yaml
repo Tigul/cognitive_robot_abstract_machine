@@ -45,10 +45,10 @@ tracks:
 items:
 - id: ros-sync-fixes
   title: Odometry follows a base moved under another parent
-  branch: odometry-follows-moved-base
-  pull_request_number: 26
+  branch: move-branch-modification
+  pull_request_number: 30
   track: semdt-framework
-  session: local Claude Code session cab58491-e9f7-457d-a6a1-093608992a12
+  session: local Claude Code session 4fb7d7e2-b1b0-418e-bb85-47f25245efe3
   depends_on: []
   status: in progress
   recommended_model: sonnet
