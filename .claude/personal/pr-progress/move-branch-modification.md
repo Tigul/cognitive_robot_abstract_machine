@@ -1,14 +1,12 @@
-PR #30 (Tigul fork), plan ra-fetch-upstream / item ros-sync-fixes (replaces #26 / cram2#1163)
+PR cram2#1174 (promoted from Tigul#30, closed), plan ra-fetch-upstream / item ros-sync-fixes
 
 Plan
-- Developer review on the fork; discuss the api-break with sdt code owners; then promote
+- Upstream review on cram2#1174; discuss the api-break with the sdt code owners
 
 Done
-- move_branch moves the connection, one MoveBranchModification (1604c9a9fc)
-- Review: add uses self.connection again, PlacesConnection gone (393a831697); threads 1, 2 kept as is
-- AddConnectionModification: live connection + original parent/offset, JSON as added
-- OdometrySynchronizer writes relative to the drive frame
-- sdt, cramph, giskardpy and coraplex move_branch tests green at 1604c9a9fc; PR description final
+- move_branch moves the connection, one MoveBranchModification; add keeps live connection + placement
+- Review on Tigul#30 answered; PlacesConnection removed (393a831697)
+- Merged main (9708a4b2be), merge-probe CLEAN against cram2/main 6edc755771; draft #1174 opened
 
 Next
-- Developer closes Tigul#26 and cram2#1163
+- Developer: mark #1174 ready, close cram2#1163 / Tigul#26; label "bug" missing on cram2
