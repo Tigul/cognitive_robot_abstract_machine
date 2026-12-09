@@ -10,6 +10,7 @@ from threading import Event, Thread
 from time import sleep
 
 import pytest
+from action_msgs.msg import GoalStatus
 from json_msgs.action import JsonAction
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.action.server import ServerGoalHandle
@@ -60,6 +61,12 @@ class ServerAnsweringOneGoal:
     How long the server waits for the goal to arrive, and then for its cancellation.
     """
 
+    ends_canceled_when_asked: bool = True
+    """
+    Whether a goal its client asked to cancel ends canceled, rather than as
+    :attr:`outcome_unless_canceled`, as a goal the server ended before the request.
+    """
+
     cancel_was_requested: bool = field(init=False, default=False)
     """
     Whether the client asked to cancel the goal before it was answered.
@@ -94,7 +101,7 @@ class ServerAnsweringOneGoal:
         self.cancel_was_requested = self.action_server.is_cancel_requested()
         self.action_server.outcome = (
             GoalOutcome.CANCELED
-            if self.cancel_was_requested
+            if self.cancel_was_requested and self.ends_canceled_when_asked
             else self.outcome_unless_canceled
         )
         self.action_server.result_message = JsonAction.Result(result="{}")
@@ -393,6 +400,32 @@ def test_a_goal_whose_feedback_callback_failed_is_canceled(
 
     server_sending_feedback.thread.join()
     assert server_sending_feedback.cancel_was_requested
+
+
+def test_a_goal_aborted_although_its_feedback_callback_failed_is_returned(
+    giskard_command_server: ActionServerHandler,
+) -> None:
+    """
+    Why the server aborted the goal tells its sender more than why the callback failed,
+    which the client keeps, see :attr:`GiskardActionClient.feedback_error`.
+    """
+    server = ServerAnsweringOneGoal(
+        action_server=giskard_command_server,
+        outcome_unless_canceled=GoalOutcome.ABORTED,
+        feedback_json="{}",
+        ends_canceled_when_asked=False,
+    )
+    client = GiskardActionClient(
+        node_handle=background_node.get_node(),
+        action_type=JsonAction,
+        action_name="giskard/command",
+    )
+
+    result = client.send_goal(goal=JsonAction.Goal(), feedback_callback=reject_feedback)
+    server.thread.join()
+
+    assert result.status == GoalStatus.STATUS_ABORTED
+    assert isinstance(client.feedback_error, FeedbackDeliberatelyRejected)
 
 
 # %% a goal request nobody answers

@@ -304,7 +304,8 @@ class GiskardClientExecutor(Executor):
 
         :param result: result of a goal that succeeded or was aborted
         :raises Exception: The exception that made Giskard abort the goal, see
-            :meth:`GiskardActionClient.create_abort_exception`.
+            :meth:`GiskardActionClient.create_abort_exception`, caused by the error the
+            feedback callback raised, if it raised one.
         :raises GiskardStatechartUpdateNotReceivedError: If the statechart of a goal
             that succeeded does not catch up within :attr:`statechart_update_timeout`.
         :raises StatechartNotEndedByResultError: If a goal that succeeded leaves the
@@ -320,7 +321,7 @@ class GiskardClientExecutor(Executor):
                 **WorldEntityWithIDKwargsTracker.from_world(
                     world=self.world
                 ).create_kwargs(),
-            )
+            ) from self._client.feedback_error
         self.world_updates.wait_for_the_changes_of_a_goal(result=result_json)
         if not self._wait_for_statechart_update(position=position):
             raise GiskardStatechartUpdateNotReceivedError(

@@ -231,13 +231,17 @@ class GiskardActionClient:
         :raises UnexpectedGoalStatusError: If the goal ended in a status a finished goal
             cannot have.
         :raises Exception: The error the feedback callback of the goal raised, see
-            :meth:`_receive_feedback`.
+            :meth:`_receive_feedback`, unless the goal aborted, whose error tells more
+            and is raised by the caller, see :attr:`feedback_error`.
         """
         goal_id = self._current_goal_id
         await wait_until_not_none(lambda: self.result)
         result = self.result
         self.result = None
-        if self._feedback_error is not None:
+        if (
+            self._feedback_error is not None
+            and result.status != GoalStatus.STATUS_ABORTED
+        ):
             raise self._feedback_error
         match result.status:
             case GoalStatus.STATUS_ABORTED | GoalStatus.STATUS_SUCCEEDED:
@@ -250,6 +254,14 @@ class GiskardActionClient:
                 raise UnexpectedGoalStatusError(
                     action_name=self.action_name, status=result.status
                 )
+
+    @property
+    def feedback_error(self) -> Exception | None:
+        """
+        The first error the feedback callback of the goal sent last raised, None if it
+        raised none.
+        """
+        return self._feedback_error
 
     @staticmethod
     def create_abort_exception(*, result: Any, **kwargs: Any) -> Exception:

@@ -178,7 +178,7 @@ class ServerAskingForAChild:
     Stands in for Giskard while the choosing node of the goal waits for the client: runs
     the goal's first tick as giskardpy on the statechart topic, repeats a feedback
     naming a position of that stream, takes in what the client published, then aborts
-    the goal.
+    the goal, or cancels it if the client asked to.
     """
 
     action_server: ActionServerHandler
@@ -206,6 +206,12 @@ class ServerAskingForAChild:
     feedback_period: timedelta = timedelta(seconds=1)
     """
     How long the feedback is repeated before the goal is aborted.
+    """
+
+    ends_canceled_when_asked: bool = True
+    """
+    Whether a goal its client asked to cancel ends canceled rather than aborted, as a
+    goal the server aborted before the request.
     """
 
     feedback_interval: timedelta = timedelta(seconds=0.05)
@@ -274,7 +280,12 @@ class ServerAskingForAChild:
             sleep(self.feedback_interval.total_seconds())
         synchronizer.apply_ready_messages()
         self.running = running
-        self.action_server.outcome = GoalOutcome.ABORTED
+        self.action_server.outcome = (
+            GoalOutcome.CANCELED
+            if self.action_server.is_cancel_requested()
+            and self.ends_canceled_when_asked
+            else GoalOutcome.ABORTED
+        )
         self.action_server.result_message = JsonAction.Result(result=json.dumps({}))
         self.action_server.send_result()
 
@@ -565,6 +576,28 @@ def test_a_copy_that_diverged_from_giskard_fails_the_goal_with_the_divergence(
     with pytest.raises(DivergedFromPublisherError):
         client_with_a_choosing_node.executor.execute()
     server.close()
+
+
+def test_an_aborted_goal_raises_why_it_aborted_although_the_copy_diverged(
+    giskard_command_server: ActionServerHandler,
+    client_with_a_choosing_node: ClientWithAChoosingNode,
+) -> None:
+    """
+    Giskard aborted the goal before the client asked to cancel it, so its reason is the
+    one to raise, caused by the divergence the client ran into.
+    """
+    server = ServerAskingForAChild(
+        action_server=giskard_command_server,
+        statechart=client_with_a_choosing_node.executor.statechart,
+        adds_a_node_the_client_lacks=True,
+        ends_canceled_when_asked=False,
+    )
+
+    with pytest.raises(ExecutionAbortedException) as raised:
+        client_with_a_choosing_node.executor.execute()
+    server.close()
+
+    assert isinstance(raised.value.__cause__, DivergedFromPublisherError)
 
 
 # %% closing
