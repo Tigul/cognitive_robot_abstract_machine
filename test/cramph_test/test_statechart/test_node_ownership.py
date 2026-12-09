@@ -23,7 +23,12 @@ from cramph.exceptions import (
     ChildrenOwnedByAnotherFrameworkError,
     TerminalNodeTickedByAFrameworkError,
 )
-from cramph.node import EndStatechart, ReadingFramework, StructureCopyCompositeNode
+from cramph.node import (
+    EndStatechart,
+    ReadingFramework,
+    StructureCopyCompositeNode,
+    StructureCopyNode,
+)
 from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
 from cramph.executor import StatechartExecutor
 from cramph.statechart import Statechart
@@ -100,14 +105,16 @@ def sequence_perception_ticks(
 # %% who ticks a node
 
 
-def test_a_structure_node_below_a_node_a_framework_ticks_names_no_framework() -> None:
+def test_a_structure_node_takes_the_ticking_framework_of_its_parent() -> None:
     """
-    Every framework builds and ticks the structure nodes of cramph, wherever they sit.
+    A node whose class names no framework is ticked where its parent is.
     """
     sequence = sequence_perception_ticks()
     statechart_of(framework=Framework.CORAPLEX).add_node(node=sequence)
 
-    assert [child.ticking_framework for child in sequence.children] == [None, None]
+    assert [child.ticking_framework for child in sequence.children] == [
+        sequence.ticking_framework
+    ] * 2
 
 
 def test_a_node_below_a_node_another_framework_ticks_keeps_its_own_framework() -> None:
@@ -127,17 +134,16 @@ def test_a_node_below_a_node_another_framework_ticks_keeps_its_own_framework() -
     statechart_of(framework=Framework.CORAPLEX).add_node(node=sequence)
 
     assert [child.ticking_framework for child in sequence.children] == [
-        None,
+        sequence.ticking_framework,
         reaching.ticking_framework,
     ]
 
 
-def test_a_structure_node_below_a_node_another_framework_ticks_is_read_as_itself() -> (
+def test_a_structure_node_below_a_node_another_framework_ticks_is_read_as_a_stand_in() -> (
     None
 ):
     """
-    The reader holds a stand-in for the node it does not tick, and the structure nodes
-    below it.
+    The reader ticks neither the node nor the structure nodes below it.
     """
     statechart = statechart_of(framework=Framework.CORAPLEX)
     statechart.add_node(node=sequence_perception_ticks())
@@ -146,9 +152,56 @@ def test_a_structure_node_below_a_node_another_framework_ticks_is_read_as_itself
 
     assert [type(node) for node in read.nodes] == [
         StructureCopyCompositeNode,
-        NodeSucceedingOnObservingTrue,
-        NodeSucceedingOnObservingTrue,
+        StructureCopyNode,
+        StructureCopyNode,
     ]
+
+
+def test_a_node_on_the_top_layer_is_ticked_by_the_framework_of_its_executor() -> None:
+    statechart = statechart_of(framework=Framework.GISKARDPY)
+    sequence = Sequence(nodes=[step(name="first"), step(name="second")])
+    statechart.add_node(node=sequence)
+
+    StatechartExecutor(context=statechart.context).compile(statechart=statechart)
+
+    assert [node.ticking_framework for node in statechart.nodes] == [
+        statechart.context.framework
+    ] * 3
+
+
+def test_a_node_joining_the_top_layer_after_the_compile_is_ticked_by_the_executor() -> (
+    None
+):
+    statechart = statechart_of(framework=Framework.GISKARDPY)
+    statechart.add_node(node=step(name="first"))
+    StatechartExecutor(context=statechart.context).compile(statechart=statechart)
+
+    joining = step(name="joining")
+    statechart.add_node(node=joining)
+
+    assert joining.ticking_framework == statechart.context.framework
+
+
+def test_a_terminal_node_is_ticked_by_every_framework() -> None:
+    statechart = statechart_of(framework=Framework.GISKARDPY)
+    end = EndStatechart(name="end")
+    statechart.add_nodes(nodes=[step(name="first"), end])
+
+    StatechartExecutor(context=statechart.context).compile(statechart=statechart)
+
+    assert end.ticking_framework is None
+
+
+def test_a_statechart_executed_in_a_context_naming_no_framework_names_none() -> None:
+    """
+    Every node of it runs in the one process.
+    """
+    statechart = statechart_of(framework=None)
+    statechart.add_node(node=Sequence(nodes=[step(name="first")]))
+
+    StatechartExecutor(context=statechart.context).compile(statechart=statechart)
+
+    assert [node.ticking_framework for node in statechart.nodes] == [None, None]
 
 
 def test_a_terminal_node_naming_a_ticking_framework_is_refused() -> None:
@@ -523,18 +576,37 @@ def test_a_node_choosing_its_child_that_joins_with_a_choice_is_owned_by_the_choo
     assert joining.structure_owner == Framework.CORAPLEX
 
 
-def test_claiming_the_nodes_choosing_their_child_leaves_those_owned_already() -> None:
+def test_claiming_the_nodes_choosing_their_child_owns_their_children() -> None:
+    """
+    The claim outranks the framework that ticks them, which owns them otherwise.
+    """
     statechart = statechart_of(framework=None)
     statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
-    unowned = CompositeNodeChoosingItsChild(name="unowned")
-    owned = CompositeNodeChoosingItsChild(
-        name="owned", structuring_framework=Framework.GISKARDPY
+    unclaimed = CompositeNodeChoosingItsChild(
+        name="unclaimed", ticking_framework=Framework.GISKARDPY
     )
-    statechart.add_nodes(nodes=[unowned, owned])
+    claimed = CompositeNodeChoosingItsChild(
+        name="claimed", structuring_framework=Framework.CORAPLEX
+    )
+    statechart.add_nodes(nodes=[unclaimed, claimed])
 
-    statechart.claim_unowned_choosing_nodes(framework=Framework.CORAPLEX)
+    statechart.claim_choosing_nodes(framework=Framework.CORAPLEX)
 
-    assert [unowned.structure_owner, owned.structure_owner] == [
-        Framework.CORAPLEX,
-        Framework.GISKARDPY,
-    ]
+    assert [unclaimed.structure_owner, claimed.structure_owner] == [
+        Framework.CORAPLEX
+    ] * 2
+
+
+def test_claiming_a_node_choosing_its_child_another_framework_structures_is_refused() -> (
+    None
+):
+    statechart = statechart_of(framework=None)
+    statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
+    statechart.add_node(
+        node=CompositeNodeChoosingItsChild(
+            name="owned", structuring_framework=Framework.GISKARDPY
+        )
+    )
+
+    with pytest.raises(ChildrenOwnedByAnotherFrameworkError):
+        statechart.claim_choosing_nodes(framework=Framework.CORAPLEX)

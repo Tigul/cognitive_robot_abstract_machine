@@ -698,24 +698,33 @@ updates between processes is left to a subclass of the synchronizer. A copy that
 executed applies the updates as they arrive; an executed copy holds them and applies them
 before its next tick, so a tick never sees the structure change under it.
 
-The executed copy publishes its blocks as structure copies, which a copy holding the original
-nodes can follow. A copy that is not executed publishes the nodes it adds whole, with
-`publish_change_blocks()`, since the copy that ticks them has to run them; it publishes no node
-states, which are the ticking copy's to publish.
+Every copy publishes its blocks whole. The receiver reads them as the framework of its
+context (`ReadingFramework`): it builds the nodes that framework ticks, and a stand-in for every
+node another framework ticks, without importing that node's class. A context naming no
+framework builds every node. A copy that is not executed publishes its blocks with
+`publish_change_blocks()`, without node states, which are the ticking copy's to publish.
 
 #### Who may change what
 
-Several frameworks can hold copies of one statechart. Every node may name the framework that
-ticks it (`ticking_framework`), and every composite node the framework that may change its
-children (`structuring_framework`); its `structure_owner` is that framework, or else the one
-that ticks it. A framework that is neither ticks the node as a stand-in and changes its
-children only by applying the owner's blocks. The framework of a copy is the `framework` of
-its context; a context naming none may change every node.
+Several frameworks can hold copies of one statechart. Every node names the framework that
+ticks it (`ticking_framework`): a node class of a framework names it, such as giskardpy's
+motion nodes, and a node whose class names none takes the framework of its parent when it
+joins. A node on the top layer takes the framework of the executor that ticks the statechart
+(`Executor.ticking_framework`, the `framework` of its context, or Giskard for a
+`GiskardClientExecutor`), which `Executor.compile` names on the statechart. Terminal nodes are
+the exception: every framework ticks them. Every composite node may also name the framework
+that may change its children (`structuring_framework`); its `structure_owner` is that
+framework, or else the one that ticks it. A framework that is neither ticks the node as a
+stand-in and changes its children only by applying the owner's blocks. The framework of a copy
+is the `framework` of its context; a context naming none may change every node.
 
 A node choosing its child therefore chooses only in a copy of its structure owner, and gives
 up only there. In any other copy it waits for the owner's block. The owner chooses on its own
 copy, even one it does not tick, with `Statechart.choose_children_for_waiting_nodes`, and
-publishes the blocks; the ticking copy runs the chosen child once it applied them.
+publishes the blocks; the ticking copy runs the chosen child once it applied them. A framework
+takes over the choices of a statechart it hands to another framework to tick with
+`Statechart.claim_choosing_nodes`, which refuses a node whose children a third framework
+structures.
 
 `cramph.ros`, which needs a ROS 2 installation and which nothing else in cramph imports,
 carries the updates over ROS. Every process holds one `StatechartTopic`, a

@@ -78,9 +78,9 @@ class GiskardClientExecutor(Executor):
 
     framework: Framework = field(default=Framework.CORAPLEX, kw_only=True)
     """
-    The framework this client owns every node choosing its child as that names no
-    structure owner, see :attr:`~cramph.node.CompositeNode.structure_owner`, so that
-    Giskard leaves their choices to this client.
+    The framework this client owns every node choosing its child as, see
+    :meth:`~cramph.statechart.Statechart.claim_choosing_nodes`, so that Giskard leaves
+    their choices to this client.
     """
 
     node_handle: Node
@@ -212,6 +212,14 @@ class GiskardClientExecutor(Executor):
             semantic_annotation_type=AbstractRobot
         )[0]
 
+    @property
+    def ticking_framework(self) -> Framework:
+        """
+        :return: Giskard, which ticks the statecharts this client sends, see
+            :attr:`~cramph.executor.Executor.ticking_framework`.
+        """
+        return Framework.GISKARDPY
+
     def compile(self, *, statechart: Statechart) -> None:
         """
         Does what :meth:`Executor.compile` does, owns the nodes of `statechart` choosing
@@ -219,7 +227,7 @@ class GiskardClientExecutor(Executor):
         `statechart`, then tells every extension that it is compiled.
         """
         super().compile(statechart=statechart)
-        statechart.claim_unowned_choosing_nodes(framework=self.framework)
+        statechart.claim_choosing_nodes(framework=self.framework)
         self.statechart_synchronizer.start_synchronizing(statechart=statechart)
         self._notify_compiled()
 

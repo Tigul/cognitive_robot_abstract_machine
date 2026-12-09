@@ -43,6 +43,7 @@ from cramph.exceptions import (
     NotInStatechartError,
     RemovedNodeStillReferencedError,
     StatechartBrokenByFailedModificationError,
+    ChildrenOwnedByAnotherFrameworkError,
 )
 from cramph.node import (
     CancelStatechart,
@@ -303,6 +304,12 @@ class Statechart(SubclassJSONSerializer):
 
     Reading this instead of rebuilding the list from `rx_graph` on every access is what
     keeps :meth:`tick` cheap.
+    """
+
+    ticking_framework: Framework | None = field(init=False, default=None)
+    """
+    The framework that ticks the nodes on the top layer whose class names none, see
+    :meth:`name_ticking_framework`; a node below them takes the framework of its parent.
     """
 
     _nodes_by_id: dict[str, StatechartNode] = field(
@@ -594,6 +601,7 @@ class Statechart(SubclassJSONSerializer):
         """
         self.structure_change_recorder.record_change(change=NodeAddition(node=node))
         node.statechart = self
+        self._take_inherited_ticking_framework(node=node)
         node.index = self.rx_graph.add_node(node)
         self.life_cycle_state.append_default_value()
         self.observation_state.append_default_value()
@@ -973,27 +981,74 @@ class Statechart(SubclassJSONSerializer):
         """
         Lets every node of :meth:`nodes_waiting_for_a_child` choose one, in one
         :meth:`modify` block, on a copy that `structure_owner` holds while another copy
-        ticks. A node choosing its child that joins with a choice and names no structure
-        owner is `structure_owner`'s as well.
+        ticks. A node choosing its child that joins with a choice and names no
+        structuring framework is `structure_owner`'s as well.
         """
         waiting_nodes = self.nodes_waiting_for_a_child(structure_owner=structure_owner)
         if not waiting_nodes:
             return
         with self.modify():
             self._choose_children_of(waiting_nodes=waiting_nodes)
-            self.claim_unowned_choosing_nodes(framework=structure_owner)
+            for node in self._choosing_nodes:
+                if (
+                    node.structuring_framework is None
+                    and self.structure_change_recorder.has_joined_since_latest_block(
+                        node=node
+                    )
+                ):
+                    node.structuring_framework = structure_owner
 
-    def claim_unowned_choosing_nodes(self, *, framework: Framework) -> None:
+    def claim_choosing_nodes(self, *, framework: Framework) -> None:
         """
-        Makes `framework` the structure owner of every node choosing its child that names
-        none, so that only `framework` chooses their children.
+        Makes `framework` the structure owner of every node choosing its child, so that
+        only `framework` chooses their children, wherever they are ticked.
 
         .. warning:: A node that joined before the open :meth:`modify` block keeps its
             new owner unrecorded, so claim it before another process reads the document.
+
+        :raises ChildrenOwnedByAnotherFrameworkError: If a node names another framework
+            as its :attr:`~cramph.node.CompositeNode.structuring_framework`.
         """
         for node in self._choosing_nodes:
-            if node.structure_owner is None:
-                node.structuring_framework = framework
+            if node.structuring_framework not in (None, framework):
+                raise ChildrenOwnedByAnotherFrameworkError(
+                    node_name=node.name,
+                    structure_owner=node.structuring_framework,
+                    framework=framework,
+                )
+            node.structuring_framework = framework
+
+    def name_ticking_framework(self, *, framework: Framework | None) -> None:
+        """
+        Names `framework` as :attr:`ticking_framework`, and lets every node that names no
+        ticking framework take it from its parent, or on the top layer `framework`.
+        """
+        self.ticking_framework = framework
+        self._take_inherited_ticking_frameworks(nodes=self.top_level_nodes)
+
+    def _take_inherited_ticking_frameworks(
+        self, *, nodes: list[StatechartNode]
+    ) -> None:
+        """
+        Lets each of `nodes` and then the nodes below it take an inherited ticking
+        framework, see :meth:`_take_inherited_ticking_framework`.
+        """
+        for node in nodes:
+            self._take_inherited_ticking_framework(node=node)
+            self._take_inherited_ticking_frameworks(nodes=node.children)
+
+    def _take_inherited_ticking_framework(self, *, node: StatechartNode) -> None:
+        """
+        Names the ticking framework of the parent of `node`, or :attr:`ticking_framework`
+        on the top layer, as the one that ticks `node`, unless `node` names one or every
+        framework ticks it.
+        """
+        if node.ticking_framework is not None or node.is_ticked_by_every_framework:
+            return
+        parent = node.parent_node
+        node.ticking_framework = (
+            self.ticking_framework if parent is None else parent.ticking_framework
+        )
 
     def get_nodes_by_type(
         self, *, node_type: type[GenericStatechartNode]

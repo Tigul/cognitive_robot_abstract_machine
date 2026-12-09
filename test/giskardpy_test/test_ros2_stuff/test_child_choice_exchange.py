@@ -370,7 +370,7 @@ class ClientAndRunningStatechart:
             extension=ChildChooserAccess(choosers=[self.client_chooser])
         )
         self.copy = TwoChoosingNodes.in_context(context=client_context)
-        self.copy.statechart.claim_unowned_choosing_nodes(framework=Framework.CORAPLEX)
+        self.copy.statechart.claim_choosing_nodes(framework=Framework.CORAPLEX)
         self.client_synchronizer.start_synchronizing(statechart=self.copy.statechart)
         self.client = ChildChoiceClient(
             statechart_synchronizer=self.client_synchronizer,

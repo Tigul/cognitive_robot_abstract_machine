@@ -519,6 +519,23 @@ def test_an_aborted_goal_raises_why_it_aborted_although_the_copy_did_not_catch_u
 # %% choosing a child on the statechart Giskard runs
 
 
+def test_a_node_choosing_its_child_is_ticked_by_giskard_and_structured_by_the_client(
+    client_with_a_choosing_node: ClientWithAChoosingNode,
+) -> None:
+    """
+    Giskard ticks the nodes whose class names no framework, and leaves the choices to
+    the client.
+    """
+    [choosing_node] = client_with_a_choosing_node.executor.statechart.get_nodes_by_type(
+        node_type=CompositeNodeChoosingItsChild
+    )
+
+    assert (choosing_node.ticking_framework, choosing_node.structure_owner) == (
+        Framework.GISKARDPY,
+        client_with_a_choosing_node.executor.framework,
+    )
+
+
 def test_the_client_chooses_a_child_once_its_copy_holds_what_giskard_reports(
     giskard_command_server: ActionServerHandler,
     client_with_a_choosing_node: ClientWithAChoosingNode,

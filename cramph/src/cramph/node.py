@@ -945,6 +945,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     """
     The framework that ticks this node, None if every framework that reads it builds
     it. Any other framework reads it as a stand-in, see :class:`ReadingFramework`.
+    A node whose class names none takes the framework of its parent when it joins a
+    statechart, see :attr:`~cramph.statechart.Statechart.ticking_framework`.
     """
 
     _statechart: Statechart = field(init=False, default=None)
@@ -1701,6 +1703,14 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         :raises NotInStatechartError: If this node belongs to no statechart yet.
         """
         return self.context.world
+
+    @classproperty
+    def is_ticked_by_every_framework(cls) -> bool:
+        """
+        :return: Whether every framework reading a node of this class ticks it, so that
+            it never takes the :attr:`ticking_framework` of its parent.
+        """
+        return False
 
     @classproperty
     def required_context_extensions(cls) -> tuple[type[ContextExtension], ...]:
@@ -3124,6 +3134,14 @@ class TerminalNode(EndedByOwner, StatechartNode, ABC):
             raise TerminalNodeTickedByAFrameworkError(
                 node_name=self.name, ticking_framework=self.ticking_framework
             )
+
+    @classproperty
+    def is_ticked_by_every_framework(cls) -> bool:
+        """
+        Every framework ends its statechart through a terminal node, see
+        :attr:`StatechartNode.is_ticked_by_every_framework`.
+        """
+        return True
 
     @staticmethod
     def _observing_true_or_succeeded(*, node: StatechartNode) -> Scalar:

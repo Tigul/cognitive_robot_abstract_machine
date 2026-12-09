@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from typing_extensions import TYPE_CHECKING, TypeVar
 
+from cramph.data_types import Framework
 from cramph.context import ContextExtension, StatechartContext
 from cramph.exceptions import (
     MissingExecutorExtensionError,
@@ -380,9 +381,20 @@ class Executor(ABC):
                 return extension
         raise MissingExecutorExtensionError(expected_extension=extension_type)
 
+    @property
+    def ticking_framework(self) -> Framework | None:
+        """
+        :return: The framework that ticks the statecharts this executor runs, None if
+            every node runs in this process: the one :attr:`context` names.
+        """
+        return self.context.framework
+
     def compile(self, *, statechart: Statechart) -> None:
         """
-        Takes `statechart` as the one :meth:`execute` runs, and tells every extension.
+        Takes `statechart` as the one :meth:`execute` runs, names its
+        :attr:`ticking_framework` on it, see
+        :meth:`~cramph.statechart.Statechart.name_ticking_framework`, and tells every
+        extension.
 
         :param statechart: The statechart to execute.
         :raises StatechartOfDifferentContextError: If `statechart` was not built in
@@ -390,6 +402,7 @@ class Executor(ABC):
         """
         if statechart.context is not self.context:
             raise StatechartOfDifferentContextError()
+        statechart.name_ticking_framework(framework=self.ticking_framework)
         self.statechart = statechart
         for extension in self.extensions:
             extension.before_compile(executor=self)
