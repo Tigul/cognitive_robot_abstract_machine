@@ -1,13 +1,14 @@
 PR #30 (Tigul fork), plan ra-fetch-upstream / item ros-sync-fixes (replaces #26 / cram2#1163)
 
 Plan
-- Tests first: in-place move, one MoveBranchModification, replay, rollback, JSON, ORM, odometry
-- MoveBranchModification + World._move_connection; move_branch uses it
-- AddConnectionModification records a copy; revert and multi_sim read the live connection
-- Regenerate ORM, run sdt/cramph/giskardpy/coraplex tests, format + krrood check
+- Run cramph test_statechart, giskardpy test_motion_statechart, coraplex move_branch callers
+- Update the PR description to the final design (live connection + placement, odometry frame)
 
 Done
-- Branch, draft PR #30 (api-break, bug-fix, bug), item notes rewritten, #18 informed
+- MoveBranchModification + World._move_connection; move_branch moves the connection (1604c9a9fc)
+- AddConnectionModification keeps the live connection + original parent/offset; JSON as added
+- OdometrySynchronizer writes relative to the drive frame
+- sdt test_worlds, test_ros, test_connections, test_orm, test_robots, adapters, annotations green
 
 Next
-- Write the failing tests
+- Other packages' tests; PR description; remind developer of code owners for api-break
