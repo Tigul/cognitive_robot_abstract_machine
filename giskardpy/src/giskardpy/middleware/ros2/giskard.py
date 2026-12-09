@@ -21,7 +21,10 @@ from giskardpy.middleware.ros2.action_server import ActionServerHandler
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from cramph.reported_statechart import NodeStatesPublisher
-from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
+from cramph.ros.statechart_topic import (
+    StatechartTopic,
+    TickedStatechartSynchronizerOnTopic,
+)
 from giskardpy.middleware.ros2.feedback_publisher import ActionFeedbackPublisher
 from giskardpy.middleware.ros2.graceful_shutdown import GracefulShutdownSignals
 from giskardpy.middleware.ros2.cycle_counter import CycleCounter
@@ -243,7 +246,7 @@ class Giskard:
         outgoing_world_updates = OutgoingWorldUpdates(
             world_synchronizer=self.world_synchronizer
         )
-        statechart_synchronizer = StatechartSynchronizerOnTopic(
+        statechart_synchronizer = TickedStatechartSynchronizerOnTopic(
             sender=self.world_synchronizer.origin.sender,
             topic=StatechartTopic(node=background_node.get_node()),
             required_participants=[self.world_synchronizer],

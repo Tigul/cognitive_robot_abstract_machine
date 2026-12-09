@@ -39,6 +39,7 @@ from semantic_digital_twin.world import World
 
 from ...cramph_test.dataset.statechart_stream_mimics import (
     SynchronizerPublishingIntoList,
+    TickedSynchronizerPublishingIntoList,
 )
 from ...cramph_test.test_statechart.test_statechart_stream import deliver
 from .test_client_presence import SteppingClock
@@ -314,7 +315,7 @@ class ClientAndRunningStatechart:
     Tells how far the client's world caught up with the changes of the running side.
     """
 
-    running_synchronizer: SynchronizerPublishingIntoList = field(
+    running_synchronizer: TickedSynchronizerPublishingIntoList = field(
         default_factory=giskard_statechart_synchronizer
     )
     """

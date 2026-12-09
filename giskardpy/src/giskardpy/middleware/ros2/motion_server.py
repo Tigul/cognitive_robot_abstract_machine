@@ -17,7 +17,7 @@ from json_msgs.action import JsonAction
 
 from cramph.executor import StatechartExecutor
 from cramph.executor import RealTimePacer
-from cramph.statechart_stream import StatechartSynchronizer
+from cramph.statechart_stream import TickedStatechartSynchronizer
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog
@@ -126,7 +126,7 @@ class MotionServer:
     for its plot.
     """
 
-    statechart_synchronizer: StatechartSynchronizer
+    statechart_synchronizer: TickedStatechartSynchronizer
     """
     The extension of :attr:`executor` that publishes the changes of the motion
     statechart of every goal to its client.

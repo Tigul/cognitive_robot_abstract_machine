@@ -1,10 +1,8 @@
 """
 Copies of a statechart in several processes kept in step: each copy publishes the
-changes it made as a stream of updates and applies the updates of the other copies.
-
-What carries the updates between processes is left to a subclass of
-:class:`StatechartSynchronizer`, which hands them to the synchronizer of every other
-copy.
+changes it made as a stream of updates and applies the updates of the other copies,
+through a :class:`StatechartSynchronizer`, or a :class:`TickedStatechartSynchronizer`
+for the copy an executor ticks, whose subclass carries the updates between processes.
 """
 
 from __future__ import annotations
@@ -83,12 +81,12 @@ class StatechartUpdate(Message):
 
 
 @dataclass(kw_only=True)
-class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC):
+class StatechartSynchronizer(ReceivingParticipant, ABC):
     """
-    Keeps a copy of a statechart in step with its other copies: publishes what the copy
-    changed when compiled, ticked or stopped, and applies only the updates of the other
-    copies, each once the process caught up with what it requires and, for a copy an
-    executor ticks, before its next tick.
+    Keeps a copy of a statechart that no executor of its process ticks in step with its
+    other copies: publishes the blocks the copy made, see :meth:`publish_change_blocks`,
+    and applies only the updates of the other copies, each once and as soon as the
+    process caught up with what it requires.
     """
 
     sender: Sender
@@ -112,18 +110,6 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
     published_change_block_count: int = field(init=False, default=0)
     """
     How many blocks of :attr:`statechart` were published or left to its document.
-    """
-
-    published_node_states: ReportedNodeStates | None = field(init=False, default=None)
-    """
-    The states of the nodes of :attr:`statechart` published last; ``None`` until the
-    first are published.
-    """
-
-    ticks_its_copy: bool = field(init=False, default=False)
-    """
-    Whether an executor ticks :attr:`statechart` in this process, see
-    :meth:`before_compile`.
     """
 
     update_poll_interval: timedelta = timedelta(seconds=0.01)
@@ -190,8 +176,6 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
             self.published_change_block_count = len(
                 statechart.structure_change_recorder.change_blocks
             )
-            self.published_node_states = None
-            self.ticks_its_copy = False
             self._drop_held_back_messages()
             self.forget_divergences()
 
@@ -214,50 +198,10 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
         """
         raise NotImplementedError
 
-    def publish_changes(self, *, tick_count: int) -> None:
-        """
-        Publish the :meth:`take_unpublished_updates`, in order.
-
-        :param tick_count: The tick the states are taken at.
-        """
-        for update in self.take_unpublished_updates(tick_count=tick_count):
-            self.publish(message=update)
-
-    def take_unpublished_updates(self, *, tick_count: int) -> list[StatechartUpdate]:
-        """
-        :param tick_count: The tick the states are taken at.
-        :return: One update per block :attr:`statechart` made since the last call, the
-            last of them also carrying the states, or a single update with the states
-            if only they changed. Each requires what this copy applied of the other
-            copies of :attr:`statechart` and what the :attr:`required_participants`
-            contain now.
-        """
-        updates = self._create_updates(change_blocks=self._take_unpublished_blocks())
-        node_states = ReportedNodeStates.from_statechart(
-            statechart=self.statechart,
-            tick_count=tick_count,
-            position=StreamPosition(origin=self.origin),
-        )
-        if (
-            not updates
-            and self.published_node_states is not None
-            and node_states.reports_same_states_as(other=self.published_node_states)
-        ):
-            return []
-        self.published_node_states = node_states
-        updates = updates or [
-            StatechartUpdate(
-                position=StreamPosition(origin=self.origin),
-                required_positions=self._required_positions(),
-            )
-        ]
-        updates[-1].node_states = node_states
-        return updates
-
     def publish_change_blocks(self) -> None:
         """
-        Publish the :meth:`take_unpublished_change_blocks`, in order, as a copy does
-        whose node states are the ones other copies tick.
+        Publish the :meth:`take_unpublished_change_blocks`, in order; the states of the
+        nodes are the ticking copy's to publish.
         """
         for update in self.take_unpublished_change_blocks():
             self.publish(message=update)
@@ -265,8 +209,9 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
     def take_unpublished_change_blocks(self) -> list[StatechartUpdate]:
         """
         :return: One update per block :attr:`statechart` made since the last call,
-            without node states, each requiring what :meth:`take_unpublished_updates`
-            says.
+            without node states, each requiring what this copy applied of the other
+            copies of :attr:`statechart` and what the :attr:`required_participants`
+            contain now.
         """
         return self._create_updates(change_blocks=self._take_unpublished_blocks())
 
@@ -289,7 +234,7 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
     ) -> list[StatechartUpdate]:
         """
         :return: One update per block of `change_blocks`, without node states, each
-            requiring what :meth:`take_unpublished_updates` says.
+            requiring what :meth:`take_unpublished_change_blocks` says.
         """
         required_positions = self._required_positions()
         return [
@@ -319,46 +264,17 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
             ),
         ]
 
-    def before_compile(self, *, executor: Executor) -> None:
-        """
-        Keeps the statechart the executor compiles in step as a copy it ticks, see
-        :meth:`start_synchronizing` and :attr:`ticks_its_copy`, unless it is kept in
-        step already, as when an executor takes a statechart to prepare it and again to
-        compile it.
-        """
-        if executor.statechart is not self.statechart:
-            self.start_synchronizing(statechart=executor.statechart)
-        self.ticks_its_copy = True
-
-    def before_tick(self, *, executor: StatechartExecutor) -> None:
-        """
-        Applies the updates of the other copies received since the last tick, see
-        :meth:`apply_ready_messages`.
-        """
-        self.apply_ready_messages()
-
-    def after_compile(self, *, executor: StatechartExecutor) -> None:
-        """
-        Publishes the blocks the compile made, such as those of expanded nodes, and the
-        states.
-        """
-        self.publish_changes(tick_count=executor.tick_count)
-
-    def after_tick(self, *, executor: StatechartExecutor) -> None:
-        """
-        Publishes what the tick changed.
-        """
-        self.publish_changes(tick_count=executor.tick_count)
-
-    def after_run(self, *, executor: StatechartExecutor) -> None:
-        """
-        Publishes what the last tick of the run changed.
-        """
-        self.publish_changes(tick_count=executor.tick_count)
-
     # %% applying the updates of the other copies
 
     def receive(self, *, received: ReceivedMessage) -> None:
+        self._hold_back(received=received)
+        self.apply_ready_messages()
+
+    def _hold_back(self, *, received: ReceivedMessage) -> None:
+        """
+        Hold `received` back until the process caught up with what it requires, if it is
+        an update of :attr:`statechart`.
+        """
         with self._application_lock:
             if (
                 self.statechart is None
@@ -366,9 +282,6 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
             ):
                 return
             self._held_back_messages.hold(received=received)
-            if self.ticks_its_copy:
-                return
-        self.apply_ready_messages()
 
     @contextmanager
     def holding_updates_back(self) -> Iterator[None]:
@@ -456,3 +369,112 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
             )
             return
         self.record_applied(position=received.position)
+
+
+# %% the copy an executor ticks
+
+
+@dataclass(kw_only=True)
+class TickedStatechartSynchronizer(
+    StatechartSynchronizer, TickingExecutorExtension, ABC
+):
+    """
+    Keeps the copy of a statechart that its executor ticks in step, as an extension of
+    that executor: applies the updates of the other copies before the next tick, so a
+    tick never sees the structure change under it, and publishes the states of the
+    nodes with the blocks whenever the copy compiled, ticked or stopped.
+    """
+
+    published_node_states: ReportedNodeStates | None = field(init=False, default=None)
+    """
+    The states of the nodes of :attr:`statechart` published last; ``None`` until the
+    first are published.
+    """
+
+    def start_synchronizing(self, *, statechart: Statechart) -> None:
+        """
+        Also publishes the states of `statechart` anew, see
+        :meth:`StatechartSynchronizer.start_synchronizing`.
+        """
+        super().start_synchronizing(statechart=statechart)
+        self.published_node_states = None
+
+    def receive(self, *, received: ReceivedMessage) -> None:
+        """
+        Holds `received` back until the next tick, see :meth:`before_tick`, rather than
+        applying it on arrival as :meth:`StatechartSynchronizer.receive` does.
+        """
+        self._hold_back(received=received)
+
+    def publish_changes(self, *, tick_count: int) -> None:
+        """
+        Publish the :meth:`take_unpublished_updates`, in order.
+
+        :param tick_count: The tick the states are taken at.
+        """
+        for update in self.take_unpublished_updates(tick_count=tick_count):
+            self.publish(message=update)
+
+    def take_unpublished_updates(self, *, tick_count: int) -> list[StatechartUpdate]:
+        """
+        :param tick_count: The tick the states are taken at.
+        :return: The :meth:`take_unpublished_change_blocks`, the last of them also
+            carrying the states, or a single update with the states if only they
+            changed.
+        """
+        updates = self.take_unpublished_change_blocks()
+        node_states = ReportedNodeStates.from_statechart(
+            statechart=self.statechart,
+            tick_count=tick_count,
+            position=StreamPosition(origin=self.origin),
+        )
+        if (
+            not updates
+            and self.published_node_states is not None
+            and node_states.reports_same_states_as(other=self.published_node_states)
+        ):
+            return []
+        self.published_node_states = node_states
+        updates = updates or [
+            StatechartUpdate(
+                position=StreamPosition(origin=self.origin),
+                required_positions=self._required_positions(),
+            )
+        ]
+        updates[-1].node_states = node_states
+        return updates
+
+    def before_compile(self, *, executor: Executor) -> None:
+        """
+        Keeps the statechart the executor compiles in step, see
+        :meth:`start_synchronizing`, unless it is kept in step already, as when an
+        executor takes a statechart to prepare it and again to compile it.
+        """
+        if executor.statechart is not self.statechart:
+            self.start_synchronizing(statechart=executor.statechart)
+
+    def before_tick(self, *, executor: StatechartExecutor) -> None:
+        """
+        Applies the updates of the other copies received since the last tick, see
+        :meth:`apply_ready_messages`.
+        """
+        self.apply_ready_messages()
+
+    def after_compile(self, *, executor: StatechartExecutor) -> None:
+        """
+        Publishes the blocks the compile made, such as those of expanded nodes, and the
+        states.
+        """
+        self.publish_changes(tick_count=executor.tick_count)
+
+    def after_tick(self, *, executor: StatechartExecutor) -> None:
+        """
+        Publishes what the tick changed.
+        """
+        self.publish_changes(tick_count=executor.tick_count)
+
+    def after_run(self, *, executor: StatechartExecutor) -> None:
+        """
+        Publishes what the last tick of the run changed.
+        """
+        self.publish_changes(tick_count=executor.tick_count)

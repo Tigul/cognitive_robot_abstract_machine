@@ -684,25 +684,27 @@ statechart made itself and a block it applied from another copy (`was_received`)
 apart, so that only the copy that made a block passes it on. Every statechart has a
 `statechart_id`, which its document and its structure copies keep.
 
-A `StatechartSynchronizer` (`cramph.statechart_stream`) keeps one copy of a statechart in
-step with the others. As an executor extension, it takes the statechart its executor is about
-to compile; a copy that is not executed is handed to `start_synchronizing`. After the
-statechart compiled, after every tick and when a run stops, it publishes one
-`StatechartUpdate` per block its copy made, and the states of the nodes if they changed. It
-applies the updates of the other copies, each once and in order, and ignores its own.
+A synchronizer (`cramph.statechart_stream`) keeps one copy of a statechart in step with the
+others, in one of two roles. A `TickedStatechartSynchronizer` is an extension of the executor
+that ticks the copy: it takes the statechart its executor is about to compile and, after the
+statechart compiled, after every tick and when a run stops, publishes one `StatechartUpdate`
+per block its copy made, and the states of the nodes if they changed. It holds the updates of
+the other copies and applies them before the next tick, so a tick never sees the structure
+change under it. A `StatechartSynchronizer` keeps a copy no executor ticks, handed to it with
+`start_synchronizing`: it applies the updates as they arrive, and publishes the blocks its
+copy made with `publish_change_blocks()`, without node states, which are the ticking copy's
+to publish. Both apply each update of the other copies once and in order, and ignore their
+own.
 
 An update names the positions of the other streams its process contains, such as the changes
 of its world, and what its copy applied of the other copies. The receiving process has to
 hold those first, since a block may refer to a body that world added. What carries the
-updates between processes is left to a subclass of the synchronizer. A copy that is not
-executed applies the updates as they arrive; an executed copy holds them and applies them
-before its next tick, so a tick never sees the structure change under it.
+updates between processes is left to a subclass of either synchronizer.
 
 Every copy publishes its blocks whole. The receiver reads them as the framework of its
 context (`ReadingFramework`): it builds the nodes that framework ticks, and a stand-in for every
 node another framework ticks, without importing that node's class. A context naming no
-framework builds every node. A copy that is not executed publishes its blocks with
-`publish_change_blocks()`, without node states, which are the ticking copy's to publish.
+framework builds every node.
 
 #### Who may change what
 
@@ -729,9 +731,9 @@ structures.
 `cramph.ros`, which needs a ROS 2 installation and which nothing else in cramph imports,
 carries the updates over ROS. Every process holds one `StatechartTopic`, a
 `SharedTopicConnection` of `krrood_synchronization` to the topic all statechart updates
-travel on, which hands each update to the `StatechartSynchronizerOnTopic` of the process that
-keeps that statechart in step. A
-synchronizer follows the statechart it was last given, so one connection serves every goal
+travel on, which hands each update to the synchronizer of the process that keeps that
+statechart in step: a `StatechartSynchronizerOnTopic`, or a `TickedStatechartSynchronizerOnTopic`
+for the copy an executor ticks. A synchronizer follows the statechart it was last given, so one connection serves every goal
 of a long-running process. An update that cannot be applied is logged, and its publisher no
 longer counts as caught up with.
 

@@ -49,7 +49,7 @@ from .test_statechart_stream import (
     copy_from_document,
     deliver,
     synchronizer_of,
-    unstarted_synchronizer,
+    unstarted_ticked_synchronizer,
 )
 
 # %% mimics
@@ -733,7 +733,7 @@ def test_a_copy_following_the_plan_holds_the_step_a_strategy_inserted(
     follower = synchronizer_of(
         statechart=copy_from_document(statechart=statechart), node_name="client"
     )
-    publisher = unstarted_synchronizer(node_name="giskard")
+    publisher = unstarted_ticked_synchronizer(node_name="giskard")
     executor = StatechartExecutor(context=context, extensions=[publisher])
     executor.compile(statechart=statechart)
 

@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from cramph.statechart import Statechart
-from cramph.statechart_stream import StatechartSynchronizer
+from cramph.statechart_stream import (
+    StatechartSynchronizer,
+    TickedStatechartSynchronizer,
+)
 from krrood_synchronization.exceptions import DivergedFromPublisherError
 from krrood_synchronization.messages import Message
 from krrood_synchronization.ros.topic_connection import SharedTopicConnection
@@ -78,3 +81,13 @@ class StatechartSynchronizerOnTopic(StatechartSynchronizer):
     def publish(self, *, message: Message) -> None:
         with self.numbering_as_next(message=message):
             self.topic.send(message=message)
+
+
+@dataclass(kw_only=True)
+class TickedStatechartSynchronizerOnTopic(
+    TickedStatechartSynchronizer, StatechartSynchronizerOnTopic
+):
+    """
+    Keeps the copy of a statechart that its executor ticks in step over a
+    :class:`StatechartTopic`, see :class:`TickedStatechartSynchronizer`.
+    """

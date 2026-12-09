@@ -24,7 +24,10 @@ from cramph.executor import Executor, ExecutorExtension, StatechartExecutor
 from cramph.monitors import CountTicks
 from cramph.node import EndStatechart
 from cramph.reported_statechart import StatechartPayloadKey
-from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
+from cramph.ros.statechart_topic import (
+    StatechartTopic,
+    TickedStatechartSynchronizerOnTopic,
+)
 from cramph.statechart import Statechart
 from krrood.adapters.json_serializer import to_json
 from krrood_synchronization.exceptions import DivergedFromPublisherError
@@ -140,7 +143,7 @@ class ServerRunningTheGoalOnTheTopic:
             data=json.loads(json.dumps(self.statechart.to_json())),
             context=StatechartContext(world=World()),
         )
-        synchronizer = StatechartSynchronizerOnTopic(
+        synchronizer = TickedStatechartSynchronizerOnTopic(
             sender=Sender(node_name="running_giskard", process_id=0), topic=self.topic
         )
         executor = StatechartExecutor(
@@ -254,7 +257,7 @@ class ServerAskingForAChild:
         )
         if self.adds_a_node_the_client_lacks:
             running.add_node(node=CountTicks(name="unknown to the client", ticks=1))
-        synchronizer = StatechartSynchronizerOnTopic(
+        synchronizer = TickedStatechartSynchronizerOnTopic(
             sender=Sender(node_name="giskard_asking_for_a_child", process_id=0),
             topic=self.topic,
         )

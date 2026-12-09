@@ -66,7 +66,7 @@ from cramph.executor import ExecutorExtension, StatechartExecutor
 
 
 from ...cramph_test.dataset.statechart_stream_mimics import (
-    SynchronizerPublishingIntoList,
+    TickedSynchronizerPublishingIntoList,
 )
 from .test_client_presence import SteppingClock, heartbeat_of, let_heartbeats_stop
 
@@ -719,17 +719,17 @@ class MotionServerFixture:
 
     cycle_counter: CycleCounter
 
-    statechart_synchronizer: SynchronizerPublishingIntoList
+    statechart_synchronizer: TickedSynchronizerPublishingIntoList
     """
     Publishes the changes of the motion statechart of every goal.
     """
 
 
-def giskard_statechart_synchronizer() -> SynchronizerPublishingIntoList:
+def giskard_statechart_synchronizer() -> TickedSynchronizerPublishingIntoList:
     """
     :return: A synchronizer of Giskard's motion statecharts that publishes into a list.
     """
-    return SynchronizerPublishingIntoList(
+    return TickedSynchronizerPublishingIntoList(
         sender=Sender(node_name="giskard", process_id=0)
     )
 

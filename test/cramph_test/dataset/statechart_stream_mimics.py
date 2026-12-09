@@ -13,7 +13,10 @@ from functools import cached_property
 from uuid import UUID
 
 from cramph.statechart import Statechart
-from cramph.statechart_stream import StatechartSynchronizer
+from cramph.statechart_stream import (
+    StatechartSynchronizer,
+    TickedStatechartSynchronizer,
+)
 from krrood.adapters.json_serializer import JSONData, to_json
 from krrood_synchronization.messages import (
     Message,
@@ -49,6 +52,16 @@ class SynchronizerPublishingIntoList(StatechartSynchronizer):
         published = self.published
         self.published = []
         return published
+
+
+@dataclass(kw_only=True)
+class TickedSynchronizerPublishingIntoList(
+    TickedStatechartSynchronizer, SynchronizerPublishingIntoList
+):
+    """
+    Publishes the updates of the copy of a statechart its executor ticks into a list,
+    see :class:`SynchronizerPublishingIntoList`.
+    """
 
 
 # %% another stream

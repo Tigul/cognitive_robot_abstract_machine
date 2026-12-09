@@ -34,6 +34,7 @@ from semantic_digital_twin.world import World
 
 from ...cramph_test.dataset.statechart_stream_mimics import (
     SynchronizerPublishingIntoList,
+    TickedSynchronizerPublishingIntoList,
 )
 from ...cramph_test.test_statechart.test_statechart_stream import deliver
 from .test_motion_server import (
@@ -79,7 +80,7 @@ class ClientChoosingFromTheControlLoop(InputSynchronizer):
     Chooses on the client's statechart.
     """
 
-    server_synchronizer: SynchronizerPublishingIntoList | None = None
+    server_synchronizer: TickedSynchronizerPublishingIntoList | None = None
     """
     Keeps the running statechart in step with the client's.
     """
