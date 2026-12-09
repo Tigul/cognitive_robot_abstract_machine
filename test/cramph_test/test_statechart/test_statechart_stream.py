@@ -22,10 +22,10 @@ from cramph.context import StatechartContext
 from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
 from cramph.executor import Executor, StatechartExecutor
 from cramph.monitors import CountTicks
-from cramph.nodes_for_testing import ConstTrueNode
+from cramph.node import ReadingFramework
+from cramph.nodes_for_testing import ConstTrueNode, NodeSucceedingOnObservingTrue
 from cramph.reported_statechart import ReportedNodeStates
 from cramph.statechart import Statechart
-from cramph.statechart_changes import NodeAddition
 from krrood_synchronization.messages import ReceivedMessage, Sender, StreamPosition
 from semantic_digital_twin.world import World
 
@@ -754,27 +754,76 @@ def test_a_child_chosen_on_a_copy_runs_on_the_copy_that_ticks(
     assert running_choosing_node.life_cycle_state == LifeCycleValue.SUCCEEDED
 
 
-def test_a_copy_that_is_not_ticked_publishes_the_nodes_it_adds_whole(
-    statechart_context: StatechartContext,
+# %% what a copy builds of the nodes another copy adds
+
+
+def node_looking_at_the_scene() -> NodeSucceedingOnObservingTrue:
+    """
+    :return: A node the perception framework ticks.
+    """
+    return NodeSucceedingOnObservingTrue(
+        name="look at the scene",
+        observation=ObservationStateValue.TRUE,
+        ticking_framework=Framework.ROBOKUDO,
+    )
+
+
+def follower_in(
+    *, framework: Framework, statechart: Statechart
+) -> SynchronizerPublishingIntoList:
+    """
+    :return: A synchronizer of a process of `framework` that keeps the copy of
+        `statechart` it read from its document in step.
+    """
+    return synchronizer_of(
+        statechart=Statechart.from_json(
+            data=json.loads(json.dumps(statechart.to_json())),
+            context=StatechartContext(world=World(), framework=framework),
+            **ReadingFramework(reader=framework).create_kwargs(),
+        ),
+        node_name=f"{framework} process",
+    )
+
+
+def test_a_copy_of_the_framework_ticking_an_added_node_builds_it(
+    followed_run: FollowedRun,
 ) -> None:
     """
-    The copies that tick run the nodes it adds, so they need more than their structure.
+    The copy that added it publishes it whole, see
+    :class:`~cramph.node.ReadingFramework`.
     """
-    statechart = Statechart(context=statechart_context)
-    client = synchronizer_of(
-        statechart=copy_from_document(statechart=statechart), node_name="client"
+    follower = follower_in(
+        framework=Framework.ROBOKUDO, statechart=followed_run.statechart
     )
-    added = CountTicks(name="added", ticks=3)
-    client.statechart.add_node(node=added)
+    followed_run.publisher.take_published()
+    added = node_looking_at_the_scene()
+    followed_run.statechart.add_node(node=added)
+    followed_run.executor.tick()
 
-    [update] = client.take_unpublished_change_blocks()
+    deliver(publisher=followed_run.publisher, receiver=follower)
 
-    [addition] = [
-        change
-        for change in update.change_block.changes
-        if isinstance(change, NodeAddition)
-    ]
-    assert addition.node is added
+    assert type(follower.statechart.get_node_by_id(node_id=added._node_id)) is type(
+        added
+    )
+
+
+def test_a_copy_of_another_framework_builds_a_stand_in_for_an_added_node(
+    followed_run: FollowedRun,
+) -> None:
+    follower = follower_in(
+        framework=Framework.GISKARDPY, statechart=followed_run.statechart
+    )
+    followed_run.publisher.take_published()
+    added = node_looking_at_the_scene()
+    followed_run.statechart.add_node(node=added)
+    followed_run.executor.tick()
+
+    deliver(publisher=followed_run.publisher, receiver=follower)
+
+    assert (
+        type(follower.statechart.get_node_by_id(node_id=added._node_id))
+        is added.stand_in_type
+    )
 
 
 # %% following one statechart after another

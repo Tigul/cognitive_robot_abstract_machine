@@ -17,11 +17,11 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from uuid import UUID
 
-from typing_extensions import Iterator
+from typing_extensions import Any, Iterator
 
 from cramph.exceptions import NoStatechartSynchronizedError
 from cramph.executor import Executor, StatechartExecutor, TickingExecutorExtension
-from cramph.node import DeserializedNodeTracker
+from cramph.node import DeserializedNodeTracker, ReadingFramework
 from cramph.reported_statechart import ReportedNodeStates
 from cramph.statechart import Statechart
 from cramph.statechart_changes import StatechartChangeBlock
@@ -56,9 +56,9 @@ class StatechartUpdate(Message):
 
     change_block: StatechartChangeBlock | None = None
     """
-    A block of changes the statechart made, as a structure copy from a copy that is
-    ticked, see
-    :meth:`~cramph.statechart_changes.StatechartChangeBlock.create_structure_copy`.
+    A block of changes the statechart made, whole: every receiver builds the nodes its
+    framework ticks and a stand-in for every other, see
+    :class:`~cramph.node.ReadingFramework`.
     """
 
     node_states: ReportedNodeStates | None = None
@@ -232,12 +232,7 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
             copies of :attr:`statechart` and what the :attr:`required_participants`
             contain now.
         """
-        updates = self._create_updates(
-            change_blocks=[
-                block.create_structure_copy()
-                for block in self._take_unpublished_blocks()
-            ]
-        )
+        updates = self._create_updates(change_blocks=self._take_unpublished_blocks())
         node_states = ReportedNodeStates.from_statechart(
             statechart=self.statechart,
             tick_count=tick_count,
@@ -271,8 +266,7 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
         """
         :return: One update per block :attr:`statechart` made since the last call,
             without node states, each requiring what :meth:`take_unpublished_updates`
-            says. The blocks are whole rather than structure copies, since the copies
-            that tick run the nodes they add.
+            says.
         """
         return self._create_updates(change_blocks=self._take_unpublished_blocks())
 
@@ -423,6 +417,18 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
                     continue
                 self._apply_or_record_divergence(received=received)
 
+    def _reading_kwargs(self) -> dict[str, Any]:
+        """
+        :return: The keyword arguments with which the framework of the copy's context
+            reads an update, building the nodes it ticks and a stand-in for every other,
+            see :class:`~cramph.node.ReadingFramework`; none if the context names no
+            framework, which builds every node.
+        """
+        framework = self.statechart.context.framework
+        if framework is None:
+            return {}
+        return ReadingFramework(reader=framework).create_kwargs()
+
     def _apply_or_record_divergence(self, *, received: ReceivedMessage) -> None:
         """
         Apply `received` to the copy, or record it as a divergence from its publisher if
@@ -439,6 +445,7 @@ class StatechartSynchronizer(ReceivingParticipant, TickingExecutorExtension, ABC
                 **DeserializedNodeTracker.from_statechart(
                     statechart=self.statechart
                 ).create_kwargs(),
+                **self._reading_kwargs(),
             )
             update.apply(statechart=self.statechart)
         except DataclassException as error:
