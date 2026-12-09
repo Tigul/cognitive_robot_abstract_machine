@@ -694,9 +694,28 @@ applies the updates of the other copies, each once and in order, and ignores its
 An update names the positions of the other streams its process contains, such as the changes
 of its world, and what its copy applied of the other copies. The receiving process has to
 hold those first, since a block may refer to a body that world added. What carries the
-updates between processes is left to a subclass of the synchronizer. For now, only a copy that
-is not executed may receive updates, since they are applied as they arrive, also during a
-tick.
+updates between processes is left to a subclass of the synchronizer. A copy that is not
+executed applies the updates as they arrive; an executed copy holds them and applies them
+before its next tick, so a tick never sees the structure change under it.
+
+The executed copy publishes its blocks as structure copies, which a copy holding the original
+nodes can follow. A copy that is not executed publishes the nodes it adds whole, with
+`publish_change_blocks()`, since the copy that ticks them has to run them; it publishes no node
+states, which are the ticking copy's to publish.
+
+#### Who may change what
+
+Several frameworks can hold copies of one statechart. Every node may name the framework that
+ticks it (`ticking_framework`), and every composite node the framework that may change its
+children (`structuring_framework`); its `structure_owner` is that framework, or else the one
+that ticks it. A framework that is neither ticks the node as a stand-in and changes its
+children only by applying the owner's blocks. The framework of a copy is the `framework` of
+its context; a context naming none may change every node.
+
+A node choosing its child therefore chooses only in a copy of its structure owner, and gives
+up only there. In any other copy it waits for the owner's block. The owner chooses on its own
+copy, even one it does not tick, with `Statechart.choose_children_for_waiting_nodes`, and
+publishes the blocks; the ticking copy runs the chosen child once it applied them.
 
 `cramph.ros`, which needs a ROS 2 installation and which nothing else in cramph imports,
 carries the updates over ROS. Every process holds one `StatechartTopic`, a
@@ -741,8 +760,9 @@ It resets the node with `Statechart.request_reset`, which any strategy may call,
 holding the failed one. A strategy may also insert nodes into the compiled plan; coraplex's
 `RecoveryByInsertion` does that with a plan transformation and then runs the failed step again.
 
-A strategy is sent through JSON with the node holding it. A strategy that changes the structure
-of the plan, such as `RecoveryByInsertion`, only works in a statechart that is ticked locally.
+A strategy is sent through JSON with the node holding it, and runs where the plan is ticked. A
+copy following the plan in another process receives the nodes it inserted, see
+[Following a statechart in another process](#following-a-statechart-in-another-process).
 
 ## Choosing a child while running
 
