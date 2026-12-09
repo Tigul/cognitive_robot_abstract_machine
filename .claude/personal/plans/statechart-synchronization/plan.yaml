@@ -104,12 +104,11 @@ items:
   depends_on:
   - giskard-and-executor-as-peers
   status: not started
-  notes: 'The perception framework runs its own tick loop (user, 2026-11-16), so it is a full
-    peer. Each peer compiles and ticks the nodes it owns and reads the mirrored states of
-    other peers'' nodes as inputs. Settling within one tick (pass_limit) then only holds among
-    a peer''s own nodes; across peers a change arrives with the next message. Open decision:
-    restrict conditions across peers to life cycle states, which are discrete, rather than
-    observations, which can flicker.
+  notes: 'Each peer compiles and ticks the nodes it owns and reads the mirrored states of
+    other peers'' nodes (perception runs its own tick loop, user 2026-11-16). First case
+    (user, 2026-12-09): coraplex ticks the node choosing its child of a Giskard goal,
+    replacing the client''s claim_choosing_nodes and its choosing in the feedback callback.
+    Open: restrict conditions across peers to life cycle states rather than observations.
 
     '
 - id: peer-liveness-and-cancellation
