@@ -11,17 +11,69 @@ before its next tick, see :class:`~cramph.statechart_stream.StatechartSynchroniz
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
+from time import monotonic
 
 from typing_extensions import Any
 
 from cramph.data_types import Framework
 from cramph.statechart_stream import StatechartSynchronizer
+from giskardpy.middleware.ros2.exceptions import GiskardStatechartUpdateNotReceivedError
 from giskardpy.middleware.ros2.feedback_publisher import MotionStatechartPayloadKey
 from giskardpy.middleware.ros2.world_updates import (
     CatchingUpWithGiskard,
     ClientWorldUpdates,
 )
 from krrood.adapters.json_serializer import from_json
+from krrood_synchronization.messages import StreamPosition
+
+
+# %% a copy lagging behind Giskard
+
+
+@dataclass(kw_only=True)
+class StatechartLag:
+    """
+    How long the client's copy of the statechart of a goal has lagged behind the changes
+    Giskard reports in the feedback of the goal.
+    """
+
+    timeout: timedelta
+    """
+    How long the copy may lag behind before the goal fails.
+    """
+
+    behind_since: float | None = field(default=None, init=False)
+    """
+    The :func:`time.monotonic` time of the first feedback the copy lagged behind since
+    it last held what a feedback reported; ``None`` while it holds it.
+    """
+
+    def record_caught_up(self) -> None:
+        """
+        Record that the copy holds the changes the latest feedback reports.
+        """
+        self.behind_since = None
+
+    def record_behind(self, *, position: StreamPosition) -> None:
+        """
+        Record that the copy lacks the changes the latest feedback reports.
+
+        :param position: The position the feedback reports.
+        :raises GiskardStatechartUpdateNotReceivedError: If the copy has lagged behind
+            for :attr:`timeout`.
+        """
+        now = monotonic()
+        if self.behind_since is None:
+            self.behind_since = now
+        if now - self.behind_since < self.timeout.total_seconds():
+            return
+        raise GiskardStatechartUpdateNotReceivedError(
+            awaited_sequence_number=position.sequence_number, timeout=self.timeout
+        )
+
+
+# %% choosing on the client
 
 
 @dataclass(kw_only=True)
@@ -49,6 +101,11 @@ class ChildChoiceClient:
     :attr:`~cramph.node.CompositeNode.structure_owner`.
     """
 
+    lag: StatechartLag
+    """
+    How long the copy has lagged behind what the feedback reports.
+    """
+
     _catching_up: CatchingUpWithGiskard = field(init=False, repr=False)
     """
     Tells whether the client's world caught up with the changes the feedback reports.
@@ -68,6 +125,8 @@ class ChildChoiceClient:
         :raises GiskardWorldUpdateNotReceivedError: If a change `feedback` reports does
             not reach the client's world within the timeout of :attr:`world_updates`
             while a node waits for a child.
+        :raises GiskardStatechartUpdateNotReceivedError: If the copy has lagged behind
+            the feedback for the timeout of :attr:`lag`.
         """
         if not self._holds_reported_changes(report=feedback):
             return
@@ -89,6 +148,8 @@ class ChildChoiceClient:
             it.
         :raises DivergedFromPublisherError: If a change Giskard published could not be
             applied to the copy.
+        :raises GiskardStatechartUpdateNotReceivedError: If the copy has lagged behind
+            the feedback for the timeout of :attr:`lag`.
         """
         position_json = report.get(MotionStatechartPayloadKey.STATECHART_POSITION)
         if position_json is None:
@@ -100,4 +161,8 @@ class ChildChoiceClient:
         )
         if divergence is not None:
             raise divergence
-        return self.statechart_synchronizer.has_caught_up_with(position=position)
+        if not self.statechart_synchronizer.has_caught_up_with(position=position):
+            self.lag.record_behind(position=position)
+            return False
+        self.lag.record_caught_up()
+        return True

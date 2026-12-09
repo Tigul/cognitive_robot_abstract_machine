@@ -27,7 +27,7 @@ from cramph.node import StatechartNode
 from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
 from cramph.reported_statechart import ReportedStatechart, StatechartPayloadKey
 from cramph.statechart import Statechart
-from giskardpy.middleware.ros2.child_choices import ChildChoiceClient
+from giskardpy.middleware.ros2.child_choices import ChildChoiceClient, StatechartLag
 from giskardpy.middleware.ros2.exceptions import GiskardWorldUpdateNotReceivedError
 from giskardpy.middleware.ros2.feedback_publisher import ActionFeedbackPublisher
 from giskardpy.middleware.ros2.world_updates import (
@@ -376,6 +376,7 @@ class ClientAndRunningStatechart:
             statechart_synchronizer=self.client_synchronizer,
             world_updates=self.client_world_updates,
             framework=Framework.CORAPLEX,
+            lag=StatechartLag(timeout=timedelta(seconds=30)),
         )
 
         running_context = StatechartContext(

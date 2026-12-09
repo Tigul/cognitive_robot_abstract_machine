@@ -18,7 +18,7 @@ from cramph.executor import Executor, ExecutorExtension
 from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
 from cramph.statechart import Statechart
 from semantic_digital_twin.adapters.ros import background_node
-from giskardpy.middleware.ros2.child_choices import ChildChoiceClient
+from giskardpy.middleware.ros2.child_choices import ChildChoiceClient, StatechartLag
 from giskardpy.middleware.ros2.client_presence import ClientHeartbeatPublisher
 from giskardpy.middleware.ros2.exceptions import (
     GiskardStatechartUpdateNotReceivedError,
@@ -44,6 +44,9 @@ from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.world import World
+
+
+# %% the executor
 
 
 @dataclass(kw_only=True)
@@ -98,7 +101,8 @@ class GiskardClientExecutor(Executor):
     )
     """
     How long to wait, once a goal ended, for the changes Giskard published to its
-    statechart to reach the compiled one.
+    statechart to reach the compiled one, and how long the compiled one may lag behind
+    what the feedback of a running goal reports.
     """
 
     statechart_topic: StatechartTopic | None = field(init=False, default=None)
@@ -277,6 +281,7 @@ class GiskardClientExecutor(Executor):
             statechart_synchronizer=self.statechart_synchronizer,
             world_updates=self.world_updates,
             framework=self.framework,
+            lag=StatechartLag(timeout=self.statechart_update_timeout),
         )
         return self._client.send_goal(
             goal=goal_message,

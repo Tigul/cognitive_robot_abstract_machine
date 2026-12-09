@@ -5,6 +5,8 @@ Tests for a running goal whose nodes choose their child on the client, see
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import json
 from dataclasses import dataclass
 
@@ -22,7 +24,7 @@ from cramph.monitors import CountSimulationTimeSeconds
 from cramph.node import StatechartNode
 from cramph.statechart import Statechart
 from giskardpy.middleware.ros2.action_server import GoalOutcome
-from giskardpy.middleware.ros2.child_choices import ChildChoiceClient
+from giskardpy.middleware.ros2.child_choices import ChildChoiceClient, StatechartLag
 from giskardpy.middleware.ros2.motion_goal import MotionGoal
 from giskardpy.middleware.ros2.world_updates import ClientWorldUpdates
 from giskardpy.motion_statechart.graph_node import EndMotion
@@ -183,6 +185,7 @@ class ChoosingGoal:
                 statechart_synchronizer=client_synchronizer,
                 world_updates=client_world_updates(),
                 framework=Framework.CORAPLEX,
+                lag=StatechartLag(timeout=timedelta(seconds=30)),
             ),
             server_synchronizer=motion_server.statechart_synchronizer,
             action_server=motion_server.action_server,
