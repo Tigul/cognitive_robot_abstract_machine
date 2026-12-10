@@ -22,6 +22,7 @@ from cramph.statechart import Statechart
 from semantic_digital_twin.world import World
 
 from ..dataset.statechart_stream_mimics import TickedSynchronizerPublishingIntoList
+from .test_required_context_extensions import NodeRequiringAnExtension
 from .test_statechart_stream import deliver, unstarted_ticked_synchronizer
 
 # %% two peers ticking one statechart
@@ -96,6 +97,22 @@ class TwoPeers:
     The peer that ticks the motion nodes.
     """
 
+    @classmethod
+    def from_plan_statechart(cls, *, statechart: Statechart) -> TwoPeers:
+        """
+        :param statechart: The statechart the plan framework built.
+        :return: The plan peer ticking `statechart` and the motion peer ticking the copy
+            the plan peer handed over once it compiled.
+        """
+        plan = start_peer(statechart=statechart)
+        motion = start_peer(
+            statechart=copy_in(framework=Framework.GISKARDPY, statechart=statechart)
+        )
+        motion.synchronizer.record_applied(
+            position=plan.synchronizer.mark_handed_over()
+        )
+        return cls(plan=plan, motion=motion)
+
     def tick_in_turn(self, *, rounds: int) -> None:
         """
         Tick each peer once per round, handing each the updates of the other before its
@@ -135,11 +152,7 @@ def two_peers() -> TwoPeers:
     end = EndStatechart()
     statechart.add_node(node=end)
     end.start_condition = sequence.is_succeeded
-    plan = start_peer(statechart=statechart)
-    motion = start_peer(
-        statechart=copy_in(framework=Framework.GISKARDPY, statechart=statechart)
-    )
-    return TwoPeers(plan=plan, motion=motion)
+    return TwoPeers.from_plan_statechart(statechart=statechart)
 
 
 # %% ticking only the nodes of the own framework
@@ -216,6 +229,29 @@ def test_a_node_waits_for_the_update_of_the_peer_ticking_the_node_it_reads(
     )
 
 
+# %% what a peer compiles
+
+
+def test_a_peer_compiles_without_what_the_nodes_of_another_peer_require() -> None:
+    """
+    Only the framework ticking a node needs the context extensions it requires.
+    """
+    statechart = Statechart(
+        context=StatechartContext(world=World(), framework=Framework.CORAPLEX)
+    )
+    statechart.add_node(
+        node=NodeRequiringAnExtension(
+            name="motion step",
+            observation=ObservationStateValue.TRUE,
+            ticking_framework=Framework.GISKARDPY,
+        )
+    )
+
+    peer = start_peer(statechart=statechart)
+
+    assert peer.statechart.compiler.is_compiled
+
+
 # %% what a peer publishes
 
 
@@ -261,6 +297,45 @@ def test_a_peer_keeps_the_states_of_its_own_nodes_when_another_peer_reports_them
     assert two_peers.plan.statechart.life_cycle_state[end] == (
         LifeCycleValue.NOT_STARTED
     )
+
+
+# %% hearing from the other peer
+
+
+def test_a_peer_has_not_heard_from_the_other_before_its_updates_arrive(
+    two_peers: TwoPeers,
+) -> None:
+    """
+    The plan peer's changes up to the hand-over came with the document, not the topic.
+    """
+    assert not two_peers.motion.synchronizer.has_heard_from_another_copy()
+
+
+def test_a_peer_has_heard_from_the_other_once_its_updates_arrive(
+    two_peers: TwoPeers,
+) -> None:
+    two_peers.plan.executor.tick()
+
+    deliver(
+        publisher=two_peers.plan.synchronizer, receiver=two_peers.motion.synchronizer
+    )
+
+    assert two_peers.motion.synchronizer.has_heard_from_another_copy()
+
+
+def test_hearing_from_a_copy_of_an_earlier_statechart_is_not_hearing_from_another_copy(
+    two_peers: TwoPeers,
+) -> None:
+    two_peers.plan.executor.tick()
+    deliver(
+        publisher=two_peers.plan.synchronizer, receiver=two_peers.motion.synchronizer
+    )
+
+    two_peers.motion.synchronizer.start_synchronizing(
+        statechart=Statechart(context=two_peers.motion.statechart.context)
+    )
+
+    assert not two_peers.motion.synchronizer.has_heard_from_another_copy()
 
 
 # %% a node naming no ticking framework

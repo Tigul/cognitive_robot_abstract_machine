@@ -5,8 +5,6 @@ Tests of applying the states Giskard reports to the statechart of a client.
 import json
 from dataclasses import dataclass, field
 
-import numpy as np
-import pytest
 
 from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
@@ -15,15 +13,12 @@ from cramph.node import StatechartNode
 from cramph.reported_statechart import NodeStatesReceiver
 from cramph.state_history import StateHistory, StateHistoryObserver
 from cramph.statechart import Statechart
-from giskardpy.middleware.ros2.action_server import GoalOutcome
 from giskardpy.middleware.ros2.motion_goal import MotionGoal
 from giskardpy.motion_statechart.graph_node import EndMotion
 from krrood_synchronization.messages import Sender
 from semantic_digital_twin.input_synchronization import InputSynchronizer
 from semantic_digital_twin.world import World
 
-from ...cramph_test.test_statechart.test_statechart_stream import deliver
-from .test_child_choices import ChoosingGoal, choosing_motion_server
 from .test_motion_server import (
     GoalQueueMimic,
     MotionServerFixture,
@@ -143,28 +138,3 @@ def test_the_client_sees_a_node_run_before_the_goal_ends(
         observer.life_cycle_states, observer.statechart_ended
     )
     assert observer.statechart_ended[-1]
-
-
-def test_the_client_follows_a_child_it_chose_once_giskard_runs_it(
-    choosing_motion_server: MotionServerFixture,
-) -> None:
-    """
-    The life cycle states of a client that chose a child end equal to those of Giskard.
-    """
-    goal = ChoosingGoal.ending_when(
-        end_node_factory=EndMotion.when_true,
-        children=[CountSimulationTimeSeconds(seconds=0.1)],
-    )
-    choosing = goal.let_a_client_choose(motion_server=choosing_motion_server)
-
-    choosing_motion_server.motion_server.run_idle_cycle()
-    deliver(
-        publisher=choosing_motion_server.statechart_synchronizer,
-        receiver=choosing.client.statechart_synchronizer,
-    )
-
-    assert choosing_motion_server.action_server.outcome == GoalOutcome.SUCCEEDED
-    assert np.array_equal(
-        goal.statechart.life_cycle_state.data,
-        choosing_motion_server.executor.statechart.life_cycle_state.data,
-    )

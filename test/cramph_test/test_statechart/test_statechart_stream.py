@@ -19,7 +19,7 @@ from cramph.composites import (
     Sequence,
 )
 from cramph.context import StatechartContext
-from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
+from cramph.data_types import Framework, ObservationStateValue
 from cramph.executor import Executor, StatechartExecutor
 from cramph.monitors import CountTicks
 from cramph.node import ReadingFramework
@@ -64,10 +64,13 @@ def deliver(
     receiver: SynchronizerPublishingIntoList,
 ) -> None:
     """
-    Hand every update `publisher` published since the last delivery to `receiver`.
+    Hand every update `publisher` published since the last delivery to `receiver`,
+    recording its arrival as the topic does.
     """
     for content in publisher.take_published():
-        receiver.receive(received=ReceivedMessage.from_json(content=content))
+        received = ReceivedMessage.from_json(content=content)
+        receiver.record_received(position=received.position)
+        receiver.receive(received=received)
 
 
 def unstarted_synchronizer(*, node_name: str) -> SynchronizerPublishingIntoList:
@@ -743,50 +746,6 @@ def test_the_change_blocks_of_a_copy_are_published_without_node_states(
     updates = client.take_unpublished_change_blocks()
 
     assert [update.node_states for update in updates] == [None]
-
-
-# %% a copy choosing the children of the nodes its framework owns
-
-
-def test_a_child_chosen_on_a_copy_runs_on_the_copy_that_ticks(
-    statechart_context: StatechartContext,
-) -> None:
-    """
-    The copy that ticks leaves the choice to the framework owning the node, which makes
-    it on a copy of its own.
-    """
-    statechart_context.add_extension(
-        extension=ChildChooserAccess(
-            choosers=[
-                ChooserAnsweringInTurn(children=[node_arriving_at_once(name="chosen")])
-            ]
-        )
-    )
-    statechart = Statechart(context=statechart_context)
-    choosing_node = CompositeNodeChoosingItsChild(
-        name="statement", structuring_framework=Framework.CORAPLEX
-    )
-    statechart.add_node(node=choosing_node)
-    client = synchronizer_of(statechart=statechart, node_name="client")
-    running_context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
-    running_context.add_extension(extension=ChildChooserAccess(choosers=[]))
-    running = Statechart.from_json(
-        data=json.loads(json.dumps(statechart.to_json())), context=running_context
-    )
-    server = unstarted_ticked_synchronizer(node_name="server")
-    executor = StatechartExecutor(context=running_context, extensions=[server])
-    executor.compile(statechart=running)
-
-    for _ in range(5):
-        deliver(publisher=server, receiver=client)
-        statechart.choose_children_for_waiting_nodes(structure_owner=Framework.CORAPLEX)
-        client.publish_change_blocks()
-        deliver(publisher=client, receiver=server)
-        executor.tick()
-
-    running_choosing_node = running.get_node_by_id(node_id=choosing_node._node_id)
-    assert [child.name for child in running_choosing_node.chosen_children] == ["chosen"]
-    assert running_choosing_node.life_cycle_state == LifeCycleValue.SUCCEEDED
 
 
 # %% what a copy builds of the nodes another copy adds

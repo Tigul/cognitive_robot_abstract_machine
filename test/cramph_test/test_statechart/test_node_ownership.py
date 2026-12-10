@@ -7,10 +7,9 @@ them.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 
 import pytest
-from typing_extensions import Any, Self
+from typing_extensions import Any
 
 from cramph.composites import (
     ChildChooserAccess,
@@ -36,6 +35,7 @@ from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.world import World
 
 from .test_composite_node_choosing_its_child import ChooserAnsweringInTurn
+from .test_statechart_stream import unstarted_synchronizer
 
 # %% helpers
 
@@ -47,11 +47,20 @@ def through_json_string(*, document: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(document))
 
 
-def statechart_of(*, framework: Framework | None) -> Statechart:
+def statechart_of(*, framework: Framework | None, is_shared: bool = True) -> Statechart:
     """
+    :param is_shared: Whether a synchronizer keeps the statechart in step with copies in
+        other processes.
     :return: An empty statechart that `framework` runs.
     """
-    return Statechart(context=StatechartContext(world=World(), framework=framework))
+    statechart = Statechart(
+        context=StatechartContext(world=World(), framework=framework)
+    )
+    if is_shared:
+        unstarted_synchronizer(node_name="process").start_synchronizing(
+            statechart=statechart
+        )
+    return statechart
 
 
 def step(*, name: str) -> NodeSucceedingOnObservingTrue:
@@ -286,6 +295,22 @@ def test_a_framework_may_not_change_the_children_of_a_node_another_framework_own
         sequence.add_node(node=step(name="look up"))
 
 
+def test_a_framework_may_change_the_children_of_any_node_before_the_statechart_is_shared() -> (
+    None
+):
+    """
+    The motion framework adds a step to a sequence the perception framework ticks, while
+    no other process holds a copy of the statechart.
+    """
+    sequence = sequence_perception_ticks()
+    statechart = statechart_of(framework=Framework.GISKARDPY, is_shared=False)
+    statechart.add_node(node=sequence)
+
+    sequence.add_node(node=(looking_up := step(name="look up")))
+
+    assert sequence.children[-1] is looking_up
+
+
 def test_a_refused_change_of_children_leaves_the_statechart_usable() -> None:
     """
     The change is refused before anything changed, so the statechart is not broken.
@@ -446,10 +471,11 @@ def test_a_framework_follows_the_owner_removing_a_child_and_its_parent() -> None
 @pytest.mark.parametrize("has_child_left", [True, False])
 def test_a_tick_leaves_the_choice_to_the_structure_owner(has_child_left: bool) -> None:
     """
-    Another framework neither chooses a child nor gives up on choosing; it waits for the
-    change of the owner.
+    Another framework neither chooses a child nor gives up on choosing in a shared
+    statechart; it waits for the change of the owner.
     """
-    context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
+    statechart = statechart_of(framework=Framework.GISKARDPY)
+    context = statechart.context
     context.add_extension(
         extension=ChildChooserAccess(
             choosers=[
@@ -459,7 +485,6 @@ def test_a_tick_leaves_the_choice_to_the_structure_owner(has_child_left: bool) -
             ]
         )
     )
-    statechart = Statechart(context=context)
     choosing_node = CompositeNodeChoosingItsChild(
         name="choose", structuring_framework=Framework.CORAPLEX
     )
@@ -474,139 +499,12 @@ def test_a_tick_leaves_the_choice_to_the_structure_owner(has_child_left: bool) -
 
 
 def test_a_framework_that_does_not_own_the_children_cannot_give_up() -> None:
-    context = StatechartContext(world=World(), framework=Framework.GISKARDPY)
-    statechart = Statechart(context=context)
+    statechart = statechart_of(framework=Framework.GISKARDPY)
     choosing_node = CompositeNodeChoosingItsChild(
         name="choose", structuring_framework=Framework.CORAPLEX
     )
-    context.add_extension(extension=ChildChooserAccess(choosers=[]))
+    statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
     statechart.add_node(node=choosing_node)
 
     with pytest.raises(ChildrenOwnedByAnotherFrameworkError):
         choosing_node.give_up()
-
-
-# %% choosing on a copy that another framework ticks
-
-
-@dataclass(kw_only=True)
-class NodesOfTwoFrameworksWaiting:
-    """
-    A node coraplex owns and a node giskardpy owns, both waiting for a child in a
-    statechart that names no framework.
-    """
-
-    owned_by_coraplex: CompositeNodeChoosingItsChild
-    """
-    The node whose children coraplex chooses.
-    """
-
-    owned_by_giskardpy: CompositeNodeChoosingItsChild
-    """
-    The node whose children giskardpy chooses.
-    """
-
-    @classmethod
-    def asking(cls, *, chooser: ChooserAnsweringInTurn) -> Self:
-        """
-        :param chooser: Answers only once both nodes wait for a child.
-        """
-        context = StatechartContext(world=World())
-        context.add_extension(extension=ChildChooserAccess(choosers=[chooser]))
-        statechart = Statechart(context=context)
-        waiting = cls(
-            owned_by_coraplex=CompositeNodeChoosingItsChild(
-                name="coraplex's", structuring_framework=Framework.CORAPLEX
-            ),
-            owned_by_giskardpy=CompositeNodeChoosingItsChild(
-                name="giskardpy's", structuring_framework=Framework.GISKARDPY
-            ),
-        )
-        statechart.add_nodes(
-            nodes=[waiting.owned_by_coraplex, waiting.owned_by_giskardpy]
-        )
-        # A count below zero never reaches zero, so the nodes wait while it compiles.
-        chooser.unanswered_questions = -1
-        StatechartExecutor(context=context).compile(statechart=statechart)
-        chooser.unanswered_questions = 0
-        return waiting
-
-
-def test_a_framework_chooses_the_children_only_of_the_nodes_it_owns() -> None:
-    chooser = ChooserAnsweringInTurn(children=[step(name="chosen")])
-    waiting = NodesOfTwoFrameworksWaiting.asking(chooser=chooser)
-
-    waiting.owned_by_coraplex.statechart.choose_children_for_waiting_nodes(
-        structure_owner=Framework.CORAPLEX
-    )
-
-    assert [child.name for child in waiting.owned_by_coraplex.chosen_children] == [
-        "chosen"
-    ]
-    assert waiting.owned_by_giskardpy.is_waiting_for_a_child
-
-
-def test_the_nodes_waiting_for_a_child_are_those_of_their_structure_owner() -> None:
-    waiting = NodesOfTwoFrameworksWaiting.asking(
-        chooser=ChooserAnsweringInTurn(children=[])
-    )
-
-    waiting_nodes = waiting.owned_by_coraplex.statechart.nodes_waiting_for_a_child(
-        structure_owner=Framework.CORAPLEX
-    )
-
-    assert waiting_nodes == [waiting.owned_by_coraplex]
-
-
-def test_a_node_choosing_its_child_that_joins_with_a_choice_is_owned_by_the_chooser() -> (
-    None
-):
-    """
-    Its children are chosen where the choice that added it was made.
-    """
-    joining = CompositeNodeChoosingItsChild(name="joining")
-    waiting = NodesOfTwoFrameworksWaiting.asking(
-        chooser=ChooserAnsweringInTurn(children=[Sequence(nodes=[joining])])
-    )
-
-    waiting.owned_by_coraplex.statechart.choose_children_for_waiting_nodes(
-        structure_owner=Framework.CORAPLEX
-    )
-
-    assert joining.structure_owner == Framework.CORAPLEX
-
-
-def test_claiming_the_nodes_choosing_their_child_owns_their_children() -> None:
-    """
-    The claim outranks the framework that ticks them, which owns them otherwise.
-    """
-    statechart = statechart_of(framework=None)
-    statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
-    unclaimed = CompositeNodeChoosingItsChild(
-        name="unclaimed", ticking_framework=Framework.GISKARDPY
-    )
-    claimed = CompositeNodeChoosingItsChild(
-        name="claimed", structuring_framework=Framework.CORAPLEX
-    )
-    statechart.add_nodes(nodes=[unclaimed, claimed])
-
-    statechart.claim_choosing_nodes(framework=Framework.CORAPLEX)
-
-    assert [unclaimed.structure_owner, claimed.structure_owner] == [
-        Framework.CORAPLEX
-    ] * 2
-
-
-def test_claiming_a_node_choosing_its_child_another_framework_structures_is_refused() -> (
-    None
-):
-    statechart = statechart_of(framework=None)
-    statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
-    statechart.add_node(
-        node=CompositeNodeChoosingItsChild(
-            name="owned", structuring_framework=Framework.GISKARDPY
-        )
-    )
-
-    with pytest.raises(ChildrenOwnedByAnotherFrameworkError):
-        statechart.claim_choosing_nodes(framework=Framework.CORAPLEX)

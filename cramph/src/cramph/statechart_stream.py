@@ -164,11 +164,12 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
     def start_synchronizing(self, *, statechart: Statechart) -> None:
         """
         Keep `statechart` in step from now on, after the blocks it holds now, which are
-        left to the document it was handed over in.
+        left to the document it was handed over in, and mark it as shared.
 
         It continues the stream of its id where an earlier run left it, and drops the
         updates held back and the divergences of the previous statechart.
         """
+        statechart.is_shared = True
         with self._publication_lock, self._application_lock:
             if self.statechart is not None:
                 self._sequence_numbers_of_earlier_statecharts[
@@ -320,6 +321,16 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
                 return False
             time.sleep(self.update_poll_interval.total_seconds())
 
+    def has_heard_from_another_copy(self) -> bool:
+        """
+        :return: Whether an update of another copy of :attr:`statechart` arrived, which
+            tells that copy follows the stream of this one.
+        """
+        return any(
+            publisher.model_id == self.statechart.statechart_id
+            for publisher in self.publishers_heard_from
+        )
+
     def apply_ready_messages(self) -> None:
         """
         Apply the updates held back whose required positions the process caught up with,
@@ -416,6 +427,20 @@ class TickedStatechartSynchronizer(
         """
         super().start_synchronizing(statechart=statechart)
         self.published_node_states = None
+
+    def mark_handed_over(self) -> StreamPosition:
+        """
+        Mark :attr:`statechart` as handed over in a document made now.
+
+        The document holds no node states, so the next update publishes all of them
+        anew.
+
+        :return: The position up to which the document holds the changes of this copy,
+            for the copy read from it to record as applied.
+        """
+        with self._publication_lock:
+            self.published_node_states = None
+            return self.latest_published_position
 
     def receive(self, *, received: ReceivedMessage) -> None:
         """

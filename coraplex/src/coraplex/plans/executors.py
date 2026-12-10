@@ -15,6 +15,7 @@ from typing_extensions import TYPE_CHECKING, Self
 from coraplex.exceptions import (
     DebuggingWithoutRosNode,
     MotionDidNotFinish,
+    PlanContextOfAnotherFrameworkError,
     PlanNotCompiled,
 )
 from coraplex.plans.context_extensions import RobotAccess, StatementGrounding
@@ -49,7 +50,7 @@ from coraplex.pr2_grippers import DrivePR2GrippersThroughTheirActionServers
 from coraplex.robotiq_grippers import DriveRobotiqGrippersThroughTheirActionServers
 from cramph.composites import ChildChooserAccess, StatementNode
 from cramph.context import ContextExtension
-from cramph.data_types import LifeCycleValue
+from cramph.data_types import Framework, LifeCycleValue
 from cramph.exceptions import EmptyStatechartError
 from cramph.executor import (
     Executor,
@@ -72,7 +73,7 @@ from giskardpy.motion_statechart.tasks.collision_avoidance import (
 )
 from giskardpy.motion_statechart.graph_node import ConvergingTask, EndMotion
 from giskardpy.motion_statechart.monitors.progress_monitors import StillProgressing
-from giskardpy.middleware.ros2.giskard_client_executor import GiskardClientExecutor
+from giskardpy.middleware.ros2.giskard_client_executor import GiskardPeerExecutor
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
 from giskardpy.qp.exceptions import InfeasibleException
 from giskardpy.qp.qp_controller_config import QPControllerConfig
@@ -646,16 +647,21 @@ class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
 @dataclass(kw_only=True)
 class RealRobotPlanExecutor(PlanExecutor):
     """
-    Sends the plan's statechart to Giskard, grounding every underspecified action
-    Giskard reaches against the world as it is then.
+    Runs the plan's statechart together with Giskard: Giskard ticks the motion nodes,
+    this executor the nodes of coraplex, grounding every underspecified action against
+    the world as it is when the action is reached.
 
-    Giskard compiles the statechart once it receives it.
+    Its context names coraplex as its framework.
     """
 
-    _giskard: GiskardClientExecutor | None = field(default=None, init=False, repr=False)
+    tick_duration: timedelta = field(default=timedelta(seconds=0.05), kw_only=True)
     """
-    The connection to Giskard every plan is sent through, None until the first plan
-    runs.
+    How long one tick of the nodes of coraplex lasts, for a context that does not say.
+    """
+
+    _giskard: GiskardPeerExecutor | None = field(default=None, init=False, repr=False)
+    """
+    The connection to Giskard every plan is run through, None until the first plan runs.
     """
 
     plan_adaptations: list[PlanTransformation] = field(
@@ -674,6 +680,30 @@ class RealRobotPlanExecutor(PlanExecutor):
     watched for whether they hold their object.
     """
 
+    def __post_init__(self) -> None:
+        """
+        Extends :meth:`PlanExecutor.__post_init__` by naming coraplex as the framework
+        of the context, and :attr:`tick_duration` as its tick duration if it names none.
+
+        :raises PlanContextOfAnotherFrameworkError: If the context names another
+            framework.
+        """
+        if self.context.framework not in (None, Framework.CORAPLEX):
+            raise PlanContextOfAnotherFrameworkError(framework=self.context.framework)
+        self.context.framework = Framework.CORAPLEX
+        if self.context.tick_duration is None:
+            self.context.set_tick_duration(
+                tick_duration=self.tick_duration.total_seconds()
+            )
+        super().__post_init__()
+
+    def default_executor_extensions(self) -> list[ExecutorExtension]:
+        """
+        :return: The ROS node access, through which the nodes of coraplex reach the
+            drivers and perception of the robot.
+        """
+        return [RosNodeAccess(ros_node=self.ros_node)]
+
     def compile(self, *, statechart: Statechart) -> None:
         """
         Does what :meth:`PlanExecutor.compile` does, then tells every extension that the
@@ -684,11 +714,12 @@ class RealRobotPlanExecutor(PlanExecutor):
 
     def _run(self) -> None:
         """
-        Send the statechart to Giskard and wait until it ended there, then tell every
-        extension that the run stopped.
+        Run the statechart together with Giskard until Giskard ended it, see
+        :class:`~giskardpy.middleware.ros2.giskard_client_executor.GiskardPeerExecutor`,
+        then tell every extension that the run stopped.
         """
         if self._giskard is None:
-            self._giskard = GiskardClientExecutor(
+            self._giskard = GiskardPeerExecutor(
                 node_handle=self.ros_node, context=self.context
             )
         try:

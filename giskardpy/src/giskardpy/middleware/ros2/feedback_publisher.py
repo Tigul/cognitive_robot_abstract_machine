@@ -7,14 +7,12 @@ from __future__ import annotations
 
 from cramph.reported_statechart import NodeStatesPublisher, StatechartPayloadKey
 import json
-import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from json_msgs.action import JsonAction
 from typing_extensions import TYPE_CHECKING, Any
 
-from cramph.composites import CompositeNodeChoosingItsChild
 from cramph.executor import StatechartExecutor
 from cramph.statechart_stream import StatechartSynchronizer
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
@@ -77,13 +75,6 @@ class ActionFeedbackPublisher:
     Publishes the changes of the motion statechart of the goal to the client.
     """
 
-    child_request_repeat_period: float = 0.1
-    """
-    Seconds after which the feedback is sent again while a node waits for a child, so
-    that a client that could not choose yet is asked again, see
-    :class:`~giskardpy.middleware.ros2.child_choices.ChildChoiceClient`.
-    """
-
     last_history_length: int = field(init=False, default=-1)
     """
     Length of the statechart history at the most recent feedback, used to detect state
@@ -94,11 +85,6 @@ class ActionFeedbackPublisher:
     """
     How many change blocks of the statechart the feedback covered so far, by sending
     either the structure or the blocks themselves.
-    """
-
-    _last_sent_time: float = field(init=False, default=-float("inf"))
-    """
-    The :func:`time.monotonic` time the most recent feedback was sent at.
     """
 
     def publish_structure(self) -> None:
@@ -123,38 +109,13 @@ class ActionFeedbackPublisher:
 
     def publish_if_changed(self) -> None:
         """
-        Send feedback when the state of the motion statechart changed, and every
-        :attr:`child_request_repeat_period` while a node waits for a child.
+        Send feedback when the state of the motion statechart changed.
         """
         if self.executor.statechart is None:
             return
-        if not self.has_state_changed() and not self._is_child_request_due():
+        if not self.has_state_changed():
             return
         self.publish()
-
-    def _is_child_request_due(self) -> bool:
-        """
-        :return: Whether a node waits for a child and :attr:`child_request_repeat_period`
-            passed since the most recent feedback.
-        """
-        if not self._nodes_waiting_for_a_child():
-            return False
-        return (
-            time.monotonic() - self._last_sent_time >= self.child_request_repeat_period
-        )
-
-    def _nodes_waiting_for_a_child(self) -> list[CompositeNodeChoosingItsChild]:
-        """
-        :return: The nodes of the motion statechart waiting for the client to choose
-            their child.
-        """
-        return [
-            node
-            for node in self.executor.statechart.get_nodes_by_type(
-                node_type=CompositeNodeChoosingItsChild
-            )
-            if node.is_waiting_for_a_child
-        ]
 
     def publish(self) -> None:
         """
@@ -220,4 +181,3 @@ class ActionFeedbackPublisher:
         message = JsonAction.Feedback()
         message.feedback = json.dumps(data)
         self.action_server.send_feedback(message=message)
-        self._last_sent_time = time.monotonic()

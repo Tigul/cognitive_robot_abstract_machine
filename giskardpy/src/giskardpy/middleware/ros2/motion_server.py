@@ -17,6 +17,7 @@ from json_msgs.action import JsonAction
 
 from cramph.executor import StatechartExecutor
 from cramph.executor import RealTimePacer
+from cramph.node import ReadingFramework
 from cramph.statechart_stream import TickedStatechartSynchronizer
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
@@ -317,7 +318,12 @@ class MotionServer:
 
     def compile_goal(self, *, goal: MotionGoal) -> None:
         """
-        Turn the goal message into a compiled motion statechart.
+        Turn the goal message into a compiled motion statechart, read as the framework
+        of the context of :attr:`executor`: the nodes another framework ticks become
+        stand-ins, see :class:`~cramph.node.ReadingFramework`.
+
+        The client's changes the goal covers count as applied, see
+        :attr:`MotionGoal.statechart_position`.
         """
         background_node.get_node().get_logger().info(
             f"Parsing goal #{self.action_server.goal_id} message."
@@ -325,6 +331,9 @@ class MotionServer:
         tracker = WorldEntityWithIDKwargsTracker.from_world(world=self.world)
         kwargs = tracker.create_kwargs()
         kwargs["world"] = self.world
+        framework = self.executor.context.framework
+        if framework is not None:
+            kwargs.update(ReadingFramework(reader=framework).create_kwargs())
         motion_statechart = goal.parse_motion_statechart(
             context=self.executor.context, **kwargs
         )
@@ -335,6 +344,10 @@ class MotionServer:
             goal.debug_output.plots_trajectory
         )
         self.executor.compile(statechart=motion_statechart)
+        if goal.statechart_position is not None:
+            self.statechart_synchronizer.record_applied(
+                position=goal.statechart_position
+            )
         self.feedback_publisher.publish_structure()
         background_node.get_node().get_logger().info("Done parsing goal message.")
 

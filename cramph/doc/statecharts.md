@@ -688,9 +688,10 @@ A synchronizer (`cramph.statechart_stream`) keeps one copy of a statechart in st
 others, in one of two roles. A `TickedStatechartSynchronizer` is an extension of the executor
 that ticks the copy: it takes the statechart its executor is about to compile and, after the
 statechart compiled, after every tick and when a run stops, publishes one `StatechartUpdate`
-per block its copy made, and the states of the nodes if they changed. It holds the updates of
-the other copies and applies them before the next tick, so a tick never sees the structure
-change under it. A `StatechartSynchronizer` keeps a copy no executor ticks, handed to it with
+per block its copy made, and the states of the nodes its framework ticks if they changed. It
+holds the updates of the other copies and applies them before the next tick, so a tick never
+sees the structure change under it, and writes only the states of nodes another framework
+ticks. A `StatechartSynchronizer` keeps a copy no executor ticks, handed to it with
 `start_synchronizing`: it applies the updates as they arrive, and publishes the blocks its
 copy made with `publish_change_blocks()`, without node states, which are the ticking copy's
 to publish. Both apply each update of the other copies once and in order, and ignore their
@@ -705,6 +706,22 @@ Every copy publishes its blocks whole. The receiver reads them as the framework 
 context (`ReadingFramework`): it builds the nodes that framework ticks, and a stand-in for every
 node another framework ticks, without importing that node's class. A context naming no
 framework builds every node.
+
+A statechart is handed to another process in its document, which holds the blocks but no node
+states. The handing copy marks the hand-over (`mark_handed_over`), which names the position
+of its stream the document covers and publishes the states of its nodes anew with its next
+update; the copy read from the document records that position as applied. Before it ticks,
+the handing copy waits until an update of the other copy arrived
+(`has_heard_from_another_copy`), so that its own updates reach a copy that follows them.
+
+#### Ticking a statechart in several processes
+
+A copy ticks only the nodes its framework ticks, see `StatechartNode.is_ticked_by`. The other
+nodes keep, through every pass of its tick, the life cycle state, observation and last
+observation last applied from their framework's updates: they are inputs of the tick, never
+its outputs. A condition on such a node therefore reads its state one update late. Terminal
+nodes are ticked by every framework, from the states each copy holds, so every copy ends the
+statechart once its states say so. A copy whose context names no framework ticks every node.
 
 #### Who may change what
 
@@ -721,12 +738,9 @@ stand-in and changes its children only by applying the owner's blocks. The frame
 is the `framework` of its context; a context naming none may change every node.
 
 A node choosing its child therefore chooses only in a copy of its structure owner, and gives
-up only there. In any other copy it waits for the owner's block. The owner chooses on its own
-copy, even one it does not tick, with `Statechart.choose_children_for_waiting_nodes`, and
-publishes the blocks; the ticking copy runs the chosen child once it applied them. A framework
-takes over the choices of a statechart it hands to another framework to tick with
-`Statechart.claim_choosing_nodes`, which refuses a node whose children a third framework
-structures.
+up only there, in that copy's tick. In any other copy it is a stand-in that takes the chosen
+children from the owner's blocks, and the framework that ticks a chosen child runs it once it
+applied them.
 
 `cramph.ros`, which needs a ROS 2 installation and which nothing else in cramph imports,
 carries the updates over ROS. Every process holds one `StatechartTopic`, a

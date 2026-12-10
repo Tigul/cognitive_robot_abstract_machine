@@ -2709,12 +2709,16 @@ class CompositeNode(StatechartNode):
     def may_change_children(self) -> bool:
         """
         Whether the framework running the statechart of this node may change its
-        children, see :attr:`structure_owner`; always for a node that joined in the open
-        :meth:`~cramph.statechart.Statechart.modify` block, which takes its children
-        from whoever adds it.
+        children, see :attr:`structure_owner`; always before the statechart is shared,
+        see :attr:`~cramph.statechart.Statechart.is_shared`, and for a node that joined
+        in the open :meth:`~cramph.statechart.Statechart.modify` block.
         """
         structure_owner = self.structure_owner
-        if structure_owner is None or not self.belongs_to_statechart():
+        if (
+            structure_owner is None
+            or not self.belongs_to_statechart()
+            or not self.statechart.is_shared
+        ):
             return True
         framework = self.statechart.context.framework
         if framework is None or structure_owner == framework:
@@ -3139,16 +3143,17 @@ class TerminalNode(EndedByOwner, StatechartNode, ABC):
 
     No transition can happen afterwards, so conditions may not reference such a node.
     Every framework builds and ticks terminal nodes, so they name no
-    :attr:`ticking_framework`.
+    :attr:`ticking_framework`, unless their class says otherwise, see
+    :attr:`is_ticked_by_every_framework`.
     """
 
     def __post_init__(self) -> None:
         """
         :raises TerminalNodeTickedByAFrameworkError: If this node names a
-            :attr:`ticking_framework`.
+            :attr:`ticking_framework` although every framework ticks it.
         """
         super().__post_init__()
-        if self.ticking_framework is not None:
+        if self.is_ticked_by_every_framework and self.ticking_framework is not None:
             raise TerminalNodeTickedByAFrameworkError(
                 node_name=self.name, ticking_framework=self.ticking_framework
             )

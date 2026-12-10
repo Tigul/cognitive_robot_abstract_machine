@@ -14,7 +14,7 @@ from itertools import combinations
 import krrood.symbolic_math.symbolic_math as sm
 from giskardpy.motion_statechart.context import MotionControlContext
 from krrood.patterns.classproperty import classproperty
-from giskardpy.ticked_node import GiskardTickedNode
+from giskardpy.ticked_node import GiskardTickedNode, GiskardTickedTerminalNode
 from cramph.node import EndedByOwner, SucceedsOnObservingTrue
 from cramph.context import ContextExtension
 from cramph.data_types import ObservationStateValue
@@ -129,7 +129,7 @@ class _CollisionAvoidanceTask(Task, HasCruiseVelocityParameter, ABC):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class _CancelBecauseCollisionViolated(CancelStatechart):
+class _CancelBecauseCollisionViolated(GiskardTickedTerminalNode, CancelStatechart):
     """
     Cancels the motion when one of the collision avoidance tasks it watches is violated,
     raising an exception detailing the violated collisions.

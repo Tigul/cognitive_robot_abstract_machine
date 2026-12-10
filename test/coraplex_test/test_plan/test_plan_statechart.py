@@ -366,7 +366,7 @@ def test_a_plan_on_the_robot_is_sent_once_with_the_chooser_grounding_its_actions
     world, robot, extensions = pr2_apartment_context
     giskard = GiskardRecordingTheGoal()
     monkeypatch.setattr(
-        executors, "GiskardClientExecutor", lambda node_handle, context: giskard
+        executors, "GiskardPeerExecutor", lambda node_handle, context: giskard
     )
     plan = Sequence(
         nodes=[
@@ -402,7 +402,7 @@ def test_plans_run_one_after_another_share_one_connection_to_giskard(
         connections.append(GiskardRecordingTheGoal())
         return connections[-1]
 
-    monkeypatch.setattr(executors, "GiskardClientExecutor", connect)
+    monkeypatch.setattr(executors, "GiskardPeerExecutor", connect)
     executor = robot_executor(extensions)
     plans = [
         MoveTorsoAction(torso_state=TorsoState.HIGH),
@@ -425,7 +425,7 @@ def test_closing_the_executor_closes_its_connection_to_giskard(
     world, robot, extensions = pr2_apartment_context
     giskard = GiskardRecordingTheGoal()
     monkeypatch.setattr(
-        executors, "GiskardClientExecutor", lambda node_handle, context: giskard
+        executors, "GiskardPeerExecutor", lambda node_handle, context: giskard
     )
     executor = robot_executor(extensions)
     executor.compile(
@@ -445,7 +445,7 @@ def test_an_executor_that_never_ran_a_plan_connects_to_nothing(
     connections = []
     monkeypatch.setattr(
         executors,
-        "GiskardClientExecutor",
+        "GiskardPeerExecutor",
         lambda node_handle, context: connections.append(GiskardRecordingTheGoal()),
     )
     executor = robot_executor(extensions)
@@ -489,7 +489,7 @@ def test_a_plan_that_fails_on_the_robot_raises_motion_did_not_finish(
     world, robot, extensions = pr2_apartment_context
     monkeypatch.setattr(
         executors,
-        "GiskardClientExecutor",
+        "GiskardPeerExecutor",
         lambda node_handle, context: GiskardTickingTheGoalUntilItEnded(),
     )
     plan = NodeFailingOnObservingFalse(observation=ObservationStateValue.FALSE)
@@ -513,7 +513,7 @@ def test_an_underspecified_action_out_of_candidates_on_the_robot_says_it_is_empt
     world, robot, extensions = pr2_apartment_context
     monkeypatch.setattr(
         executors,
-        "GiskardClientExecutor",
+        "GiskardPeerExecutor",
         lambda node_handle, context: GiskardTickingTheGoalUntilItEnded(),
     )
     plan = StatementNode(

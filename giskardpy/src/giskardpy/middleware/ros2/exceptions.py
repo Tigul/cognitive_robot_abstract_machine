@@ -529,3 +529,46 @@ class MotionServerThreadStillRunningError(GiskardException):
 
     def suggest_correction(self) -> str:
         return "Check whether a goal is stuck or the idle loop is blocked."
+
+
+@dataclass(kw_only=True)
+class GiskardDidNotTakeOverStatechartError(InterruptedExecutionException):
+    """
+    Raised when no update of Giskard's copy of a statechart handed over to it arrived in
+    time, so the nodes the client ticks would change a statechart nobody follows.
+    """
+
+    timeout: timedelta
+    """
+    The time that was spent waiting.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Giskard published no update of the statechart handed over to it within "
+            f"{self.timeout.total_seconds()}s."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that Giskard and this client are connected to the statechart update "
+            "topic, and that Giskard compiles the goal without waiting for world "
+            "updates that never arrive."
+        )
+
+
+@dataclass(kw_only=True)
+class PeerContextWithoutFrameworkError(SetupException):
+    """
+    Raised when a client that ticks its own nodes of a statechart is given a context
+    that names no framework, so it cannot tell its nodes from Giskard's.
+    """
+
+    def error_message(self) -> str:
+        return "The context of a client ticking its own nodes names no framework."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Set the framework of the context to the one whose nodes the client ticks, "
+            "such as Framework.CORAPLEX."
+        )

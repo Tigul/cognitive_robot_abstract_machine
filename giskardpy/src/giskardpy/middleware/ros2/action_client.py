@@ -199,6 +199,22 @@ class GiskardActionClient:
             :meth:`_receive_feedback`.
         :return: The result of the goal, see :meth:`get_result`.
         :raises ActionClientClosedError: If the client was closed.
+        :raises GoalRequestNotAnsweredError: See :meth:`start_goal`.
+        """
+        self.start_goal(goal=goal, feedback_callback=feedback_callback)
+        return get_event_loop().run_until_complete(self.get_result())
+
+    def start_goal(
+        self, *, goal: Any, feedback_callback: Callable[[Any], None] | None = None
+    ) -> None:
+        """
+        Send `goal` and wait until a server accepted or rejected it; its result arrives
+        in :attr:`result`.
+
+        :param goal: The goal to send.
+        :param feedback_callback: Receives every feedback of the goal, see
+            :meth:`_receive_feedback`.
+        :raises ActionClientClosedError: If the client was closed.
         :raises GoalRequestNotAnsweredError: If no server accepts or rejects the goal
             within :attr:`goal_response_timeout`. The goal is given up, so a server that
             accepts it later has it canceled.
@@ -217,7 +233,6 @@ class GiskardActionClient:
             raise GoalRequestNotAnsweredError(
                 action_name=self.action_name, timeout=self.goal_response_timeout
             )
-        return get_event_loop().run_until_complete(self.get_result())
 
     async def get_result(self):
         """

@@ -60,7 +60,6 @@ from semantic_digital_twin.world_description.connections import ActiveConnection
 from semantic_digital_twin.world_source import WorldSource
 from giskardpy.motion_control import MotionControl, WorldStateTrajectoryRecording
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
-from cramph.composites import ChildChooserAccess
 from cramph.context import StatechartContext
 from cramph.data_types import Framework
 from cramph.executor import StatechartExecutor
@@ -208,9 +207,6 @@ class Giskard:
         )
         self.world = self.world_source.create_world()
         context = StatechartContext(world=self.world, framework=Framework.GISKARDPY)
-        # The client owns the nodes of its goals that choose their child, so Giskard
-        # has no chooser and leaves them waiting for the client's choices.
-        context.add_extension(extension=ChildChooserAccess(choosers=[]))
         with self.world.modify_world():
             clear_memoization_cache(self.world)
             self.executor = StatechartExecutor(
