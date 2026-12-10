@@ -9,9 +9,11 @@ import threading
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from typing_extensions import Any, Self
+import numpy as np
+from typing_extensions import TYPE_CHECKING, Any, Self
 
 from cramph.context import StatechartContext
+from cramph.data_types import Framework
 from cramph.exceptions import ReportedNodeNotInStatechartError
 from cramph.state_history import StateHistoryItem
 from cramph.statechart import Statechart
@@ -24,6 +26,9 @@ from krrood_synchronization.messages import (
 )
 from krrood_synchronization.stream_participants import StreamPublisher, StreamReceiver
 from semantic_digital_twin.world import World
+
+if TYPE_CHECKING:
+    from cramph.node import StatechartNode
 
 # %% the keys of a payload
 
@@ -95,17 +100,32 @@ class ReportedNodeStates(Message):
 
     @classmethod
     def from_statechart(
-        cls, *, statechart: Statechart, tick_count: int, position: StreamPosition
+        cls,
+        *,
+        statechart: Statechart,
+        tick_count: int,
+        position: StreamPosition,
+        ticking_framework: Framework | None,
     ) -> Self:
         """
         :param statechart: The statechart whose states are reported.
         :param tick_count: The tick the states are taken at.
         :param position: Where the report sits in the stream of its publisher.
-        :return: The states of every node of `statechart`, or of no node if
-            `statechart` :attr:`~cramph.statechart.Statechart.is_broken`, since it may
-            hold nodes of a change block no receiver was sent.
+        :param ticking_framework: The framework ticking `statechart`, None if it ticks
+            every node.
+        :return: The states of every node of `statechart` that framework ticks, or of
+            no node if `statechart` :attr:`~cramph.statechart.Statechart.is_broken`,
+            since it may hold nodes of a change block no receiver was sent.
         """
-        nodes = [] if statechart.is_broken else statechart.nodes
+        nodes = (
+            []
+            if statechart.is_broken
+            else [
+                node
+                for node in statechart.nodes
+                if node.is_ticked_by(framework=ticking_framework)
+            ]
+        )
         indices = [node.index for node in nodes]
         return cls(
             position=position,
@@ -130,22 +150,33 @@ class ReportedNodeStates(Message):
             and self.last_observation_values == other.last_observation_values
         )
 
-    def apply(self, *, statechart: Statechart) -> None:
+    def apply(
+        self, *, statechart: Statechart, ticking_framework: Framework | None = None
+    ) -> None:
         """
         Write the reported states into the nodes of `statechart` with the same ids, and
         record them in its history, which tells its observers. A node of `statechart`
-        that is not reported keeps its state.
+        that is not reported, or that `ticking_framework` ticks, keeps its state.
 
+        :param ticking_framework: The framework ticking `statechart`, None to write the
+            state of every reported node.
         :raises ReportedNodeNotInStatechartError: If a reported node is not in
             `statechart`.
         """
-        indices = self._indices_in(statechart=statechart)
+        nodes = self._nodes_in(statechart=statechart)
+        written = [
+            position
+            for position, node in enumerate(nodes)
+            if ticking_framework is None
+            or not node.is_ticked_by(framework=ticking_framework)
+        ]
+        indices = [nodes[position].index for position in written]
         for state, values in (
             (statechart.life_cycle_state, self.life_cycle_values),
             (statechart.observation_state, self.observation_values),
             (statechart.last_observation_state, self.last_observation_values),
         ):
-            state.data[indices] = values
+            state.data[indices] = np.asarray(values)[written]
         statechart.state_history.append(
             next_item=StateHistoryItem(
                 tick_count=self.tick_count,
@@ -154,9 +185,9 @@ class ReportedNodeStates(Message):
             )
         )
 
-    def _indices_in(self, *, statechart: Statechart) -> list[int]:
+    def _nodes_in(self, *, statechart: Statechart) -> list[StatechartNode]:
         """
-        :return: The index every node of :attr:`node_ids` has in `statechart`.
+        :return: The node of `statechart` with every id of :attr:`node_ids`, in order.
         :raises ReportedNodeNotInStatechartError: If a reported node is not in
             `statechart`.
         """
@@ -168,7 +199,7 @@ class ReportedNodeStates(Message):
         ]
         if missing:
             raise ReportedNodeNotInStatechartError(node_ids=missing)
-        return [node.index for node in nodes]
+        return nodes
 
 
 @dataclass(kw_only=True)
@@ -209,6 +240,7 @@ class NodeStatesPublisher(StreamPublisher):
             statechart=statechart,
             tick_count=tick_count,
             position=StreamPosition(origin=self.origin),
+            ticking_framework=None,
         )
         self.assign_next_sequence_number(message=report)
         return report

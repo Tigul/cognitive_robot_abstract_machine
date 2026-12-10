@@ -1374,6 +1374,7 @@ class TestStatechartStream:
                 statechart=motion_server.executor.statechart,
                 tick_count=motion_server.executor.tick_count,
                 position=last_update.position,
+                ticking_framework=motion_server.statechart_synchronizer.ticking_framework,
             )
         )
 

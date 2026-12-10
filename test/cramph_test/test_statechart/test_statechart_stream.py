@@ -376,6 +376,7 @@ def test_a_change_of_only_the_last_observations_is_published(
             statechart=followed_run.statechart,
             tick_count=0,
             position=StreamPosition(origin=followed_run.publisher.origin),
+            ticking_framework=followed_run.publisher.ticking_framework,
         ).last_observation_values
     ]
 

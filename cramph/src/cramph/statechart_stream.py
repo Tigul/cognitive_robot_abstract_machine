@@ -17,6 +17,7 @@ from uuid import UUID
 
 from typing_extensions import Any, Iterator
 
+from cramph.data_types import Framework
 from cramph.exceptions import NoStatechartSynchronizedError
 from cramph.executor import Executor, StatechartExecutor, TickingExecutorExtension
 from cramph.node import DeserializedNodeTracker, ReadingFramework
@@ -64,17 +65,23 @@ class StatechartUpdate(Message):
     The states of the nodes of the statechart after :attr:`change_block`.
     """
 
-    def apply(self, *, statechart: Statechart) -> None:
+    def apply(
+        self, *, statechart: Statechart, ticking_framework: Framework | None
+    ) -> None:
         """
         Apply :attr:`change_block` to `statechart`, then :attr:`node_states`.
 
+        :param ticking_framework: The framework ticking `statechart`, whose nodes keep
+            their states, see :meth:`~cramph.reported_statechart.ReportedNodeStates.apply`.
         :raises ReportedNodeNotInStatechartError: If :attr:`node_states` names a node
             `statechart` does not hold.
         """
         if self.change_block is not None:
             self.change_block.apply(statechart=statechart)
         if self.node_states is not None:
-            self.node_states.apply(statechart=statechart)
+            self.node_states.apply(
+                statechart=statechart, ticking_framework=ticking_framework
+            )
 
 
 # %% the synchronizer
@@ -330,6 +337,15 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
                     continue
                 self._apply_or_record_divergence(received=received)
 
+    @property
+    def ticking_framework(self) -> Framework | None:
+        """
+        :return: The framework ticking the copy, whose nodes keep their states when an
+            update reports them; None, since no executor ticks this copy, so the updates
+            write the state of every node they report.
+        """
+        return None
+
     def _reading_kwargs(self) -> dict[str, Any]:
         """
         :return: The keyword arguments with which the framework of the copy's context
@@ -360,7 +376,9 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
                 ).create_kwargs(),
                 **self._reading_kwargs(),
             )
-            update.apply(statechart=self.statechart)
+            update.apply(
+                statechart=self.statechart, ticking_framework=self.ticking_framework
+            )
         except DataclassException as error:
             self.record_divergence(
                 divergence=DivergedFromPublisherError(
@@ -406,6 +424,15 @@ class TickedStatechartSynchronizer(
         """
         self._hold_back(received=received)
 
+    @property
+    def ticking_framework(self) -> Framework | None:
+        """
+        Differs from :attr:`StatechartSynchronizer.ticking_framework` in being the
+        framework of the context of the copy, which ticks its nodes; a context naming no
+        framework ticks every node, yet the updates still write every node they report.
+        """
+        return self.statechart.context.framework
+
     def publish_changes(self, *, tick_count: int) -> None:
         """
         Publish the :meth:`take_unpublished_updates`, in order.
@@ -427,6 +454,7 @@ class TickedStatechartSynchronizer(
             statechart=self.statechart,
             tick_count=tick_count,
             position=StreamPosition(origin=self.origin),
+            ticking_framework=self.ticking_framework,
         )
         if (
             not updates

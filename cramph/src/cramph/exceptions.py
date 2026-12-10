@@ -980,6 +980,36 @@ class TerminalNodeTickedByAFrameworkError(StatechartError):
 
 
 @dataclass(kw_only=True)
+class NodeWithoutTickingFrameworkError(StatechartError):
+    """
+    Raised when a copy ticked by a framework asks whether it ticks a node that names no
+    framework, which every node of such a copy names once its executor compiled it.
+    """
+
+    node_name: str
+    """
+    The name of the node naming no framework.
+    """
+
+    framework: Framework
+    """
+    The framework of the copy that asked.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The node '{self.node_name}' names no framework ticking it, so "
+            f"'{self.framework}' cannot tell whether it ticks the node."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Compile the statechart with an executor, which names the framework of every "
+            "node its class or parent does not name, or give the node's class one."
+        )
+
+
+@dataclass(kw_only=True)
 class RemovedNodeStillReferencedError(StatechartError):
     """
     Raised when a node is removed from a statechart while a node that stays still refers

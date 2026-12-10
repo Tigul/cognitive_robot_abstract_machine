@@ -46,6 +46,7 @@ from cramph.exceptions import (
     UnsupportedConditionVariableError,
     NodeAlreadyBelongsToDifferentNodeError,
     NodeNotBuiltError,
+    NodeWithoutTickingFrameworkError,
     TerminalNodeInConditionError,
     TerminalNodeTickedByAFrameworkError,
     UnknownConditionVariableError,
@@ -1711,6 +1712,23 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
             it never takes the :attr:`ticking_framework` of its parent.
         """
         return False
+
+    def is_ticked_by(self, *, framework: Framework | None) -> bool:
+        """
+        :param framework: The framework ticking a copy of the statechart, None if that
+            copy ticks every node.
+        :return: Whether that copy ticks this node rather than taking its states over
+            from the copy of :attr:`ticking_framework`.
+        :raises NodeWithoutTickingFrameworkError: If `framework` is given and this node
+            names none.
+        """
+        if framework is None or self.is_ticked_by_every_framework:
+            return True
+        if self.ticking_framework is None:
+            raise NodeWithoutTickingFrameworkError(
+                node_name=self.name, framework=framework
+            )
+        return self.ticking_framework == framework
 
     @classproperty
     def required_context_extensions(cls) -> tuple[type[ContextExtension], ...]:
