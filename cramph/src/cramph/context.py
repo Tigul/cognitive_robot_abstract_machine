@@ -71,8 +71,8 @@ class StatechartContext:
     The framework the statecharts of this context run in, None if they run every node in
     this process.
 
-    A framework it names changes the children only of the composite nodes it owns, see
-    :attr:`~cramph.node.CompositeNode.structure_owner`.
+    A framework it names changes the children only of the composite nodes it ticks, see
+    :attr:`~cramph.node.CompositeNode.may_change_children`.
     """
 
     tick_variable: FloatVariable = field(init=False)

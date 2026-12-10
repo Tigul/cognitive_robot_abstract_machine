@@ -217,8 +217,8 @@ class StatechartCompiler:
         """
         Completes `nodes`, builds them, or every node if the kinematic structure of the
         world changed since the nodes were built, then compiles the tick over every
-        node. Only the nodes the framework of the context ticks are built, see
-        :meth:`~cramph.node.StatechartNode.is_ticked_by`.
+        node. Only the nodes the framework of the context ticks are built, the others
+        are set up, see :meth:`~cramph.node.StatechartNode.set_up_ticked_elsewhere`.
 
         :param nodes: The nodes no compile covered yet.
         """
@@ -232,6 +232,9 @@ class StatechartCompiler:
                 compiled_node.required_context_extensions
             ),
         )
+        for node in nodes:
+            if not node.is_ticked_by(framework=framework):
+                node.set_up_ticked_elsewhere()
         if self._world_structure_changed():
             nodes_to_build = self.statechart.nodes
         else:

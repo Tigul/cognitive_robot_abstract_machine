@@ -991,10 +991,15 @@ class Statechart(SubclassJSONSerializer):
     def _take_inherited_ticking_framework(self, *, node: StatechartNode) -> None:
         """
         Names the ticking framework of the parent of `node`, or :attr:`ticking_framework`
-        on the top layer, as the one that ticks `node`, unless `node` names one or every
-        framework ticks it.
+        on the top layer, as the one that ticks `node`, unless `node` names one, every
+        framework ticks it or it does not
+        :attr:`~cramph.node.StatechartNode.inherits_ticking_framework`.
         """
-        if node.ticking_framework is not None or node.is_ticked_by_every_framework:
+        if (
+            node.ticking_framework is not None
+            or node.is_ticked_by_every_framework
+            or not node.inherits_ticking_framework
+        ):
             return
         parent = node.parent_node
         node.ticking_framework = (

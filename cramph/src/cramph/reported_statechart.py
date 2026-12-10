@@ -98,6 +98,12 @@ class ReportedNodeStates(Message):
     The observation every node of :attr:`node_ids` took most recently.
     """
 
+    written_variable_values: list[list[float]]
+    """
+    The values of the :attr:`~cramph.node.StatechartNode.written_variables` of every
+    node of :attr:`node_ids`.
+    """
+
     @classmethod
     def from_statechart(
         cls,
@@ -136,6 +142,7 @@ class ReportedNodeStates(Message):
             last_observation_values=statechart.last_observation_state.data[
                 indices
             ].tolist(),
+            written_variable_values=[node.written_variable_values for node in nodes],
         )
 
     def reports_same_states_as(self, *, other: ReportedNodeStates) -> bool:
@@ -148,6 +155,7 @@ class ReportedNodeStates(Message):
             and self.life_cycle_values == other.life_cycle_values
             and self.observation_values == other.observation_values
             and self.last_observation_values == other.last_observation_values
+            and self.written_variable_values == other.written_variable_values
         )
 
     def apply(
@@ -156,7 +164,8 @@ class ReportedNodeStates(Message):
         """
         Write the reported states into the nodes of `statechart` with the same ids, and
         record them in its history, which tells its observers. A node of `statechart`
-        that is not reported, or that `ticking_framework` ticks, keeps its state.
+        that is not reported, or that `ticking_framework` ticks, keeps its state. Only
+        a copy naming a `ticking_framework` takes over the written variables.
 
         :param ticking_framework: The framework ticking `statechart`, None to write the
             state of every reported node.
@@ -177,6 +186,11 @@ class ReportedNodeStates(Message):
             (statechart.last_observation_state, self.last_observation_values),
         ):
             state.data[indices] = np.asarray(values)[written]
+        if ticking_framework is not None:
+            for position in written:
+                nodes[position].take_over_written_variable_values(
+                    values=self.written_variable_values[position]
+                )
         statechart.state_history.append(
             next_item=StateHistoryItem(
                 tick_count=self.tick_count,

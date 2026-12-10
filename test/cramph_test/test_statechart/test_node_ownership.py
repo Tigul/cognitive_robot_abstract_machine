@@ -31,10 +31,8 @@ from cramph.node import (
 from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
 from cramph.executor import StatechartExecutor
 from cramph.statechart import Statechart
-from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.world import World
 
-from .test_composite_node_choosing_its_child import ChooserAnsweringInTurn
 from .test_statechart_stream import unstarted_synchronizer
 
 # %% helpers
@@ -97,9 +95,7 @@ def follow(*, statechart: Statechart, framework: Framework) -> Statechart:
     return follower
 
 
-def sequence_perception_ticks(
-    *, structuring_framework: Framework | None = None
-) -> Sequence:
+def sequence_perception_ticks() -> Sequence:
     """
     :return: A sequence of two structure nodes that the perception framework ticks.
     """
@@ -107,7 +103,6 @@ def sequence_perception_ticks(
         name="look around",
         nodes=[step(name="look left"), step(name="look right")],
         ticking_framework=Framework.ROBOKUDO,
-        structuring_framework=structuring_framework,
     )
 
 
@@ -222,63 +217,6 @@ def test_a_terminal_node_naming_a_ticking_framework_is_refused() -> None:
 
 
 # %% who may change the children of a composite node
-
-
-def test_a_composite_node_naming_no_structuring_framework_is_owned_by_its_ticking_framework() -> (
-    None
-):
-    """
-    The framework that ticks a composite node may change its children.
-    """
-    sequence = sequence_perception_ticks()
-
-    assert sequence.structure_owner == sequence.ticking_framework
-
-
-def test_a_composite_node_naming_a_structuring_framework_is_owned_by_it() -> None:
-    """
-    The framework holding what a choice is made from may change the children of a node
-    another framework ticks.
-    """
-    sequence = sequence_perception_ticks(structuring_framework=Framework.CORAPLEX)
-
-    assert sequence.structure_owner == Framework.CORAPLEX
-
-
-def test_the_structure_owner_survives_a_trip_through_json() -> None:
-    """
-    A framework reading the node knows who may change its children.
-    """
-    sequence = sequence_perception_ticks(structuring_framework=Framework.CORAPLEX)
-    statechart_of(framework=Framework.CORAPLEX).add_node(node=sequence)
-
-    read = from_json(
-        through_json_string(document=to_json(sequence)),
-        **ReadingFramework(reader=Framework.ROBOKUDO).create_kwargs(),
-    )
-
-    assert read.structure_owner == sequence.structure_owner
-
-
-@pytest.mark.parametrize("ticking_framework", [None, Framework.ROBOKUDO])
-def test_a_structure_copy_keeps_the_structure_owner(
-    ticking_framework: Framework | None,
-) -> None:
-    """
-    The copy names the framework that may change the children of the node it copies.
-    """
-    sequence = Sequence(
-        name="steps",
-        nodes=[step(name="first")],
-        ticking_framework=ticking_framework,
-        structuring_framework=Framework.CORAPLEX,
-    )
-    statechart = statechart_of(framework=Framework.CORAPLEX)
-    statechart.add_node(node=sequence)
-
-    copy = statechart.create_structure_copy().get_node_by_index(index=sequence.index)
-
-    assert copy.structure_owner == sequence.structure_owner
 
 
 def test_a_framework_may_not_change_the_children_of_a_node_another_framework_owns() -> (
@@ -465,43 +403,13 @@ def test_a_framework_follows_the_owner_removing_a_child_and_its_parent() -> None
     assert follow(statechart=owner, framework=Framework.GISKARDPY).nodes == []
 
 
-# %% who chooses the child of a node during a tick
-
-
-@pytest.mark.parametrize("has_child_left", [True, False])
-def test_a_tick_leaves_the_choice_to_the_structure_owner(has_child_left: bool) -> None:
-    """
-    Another framework neither chooses a child nor gives up on choosing in a shared
-    statechart; it waits for the change of the owner.
-    """
-    statechart = statechart_of(framework=Framework.GISKARDPY)
-    context = statechart.context
-    context.add_extension(
-        extension=ChildChooserAccess(
-            choosers=[
-                ChooserAnsweringInTurn(
-                    children=[step(name="chosen")] if has_child_left else []
-                )
-            ]
-        )
-    )
-    choosing_node = CompositeNodeChoosingItsChild(
-        name="choose", structuring_framework=Framework.CORAPLEX
-    )
-    statechart.add_node(node=choosing_node)
-    executor = StatechartExecutor(context=context)
-    executor.compile(statechart=statechart)
-
-    for _ in range(3):
-        executor.tick()
-
-    assert choosing_node.is_waiting_for_a_child
+# %% giving up on choosing a child
 
 
 def test_a_framework_that_does_not_own_the_children_cannot_give_up() -> None:
     statechart = statechart_of(framework=Framework.GISKARDPY)
     choosing_node = CompositeNodeChoosingItsChild(
-        name="choose", structuring_framework=Framework.CORAPLEX
+        name="choose", ticking_framework=Framework.CORAPLEX
     )
     statechart.context.add_extension(extension=ChildChooserAccess(choosers=[]))
     statechart.add_node(node=choosing_node)

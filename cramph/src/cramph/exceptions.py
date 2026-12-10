@@ -917,8 +917,8 @@ class NotHeldByControlStructureNodeError(NodeInitializationError):
 @dataclass(kw_only=True)
 class ChildrenOwnedByAnotherFrameworkError(StatechartError):
     """
-    Raised when a framework changes the children of a composite node whose children
-    another framework owns.
+    Raised when a framework changes the children of a composite node another framework
+    ticks, which alone may change them.
     """
 
     node_name: str
@@ -926,9 +926,9 @@ class ChildrenOwnedByAnotherFrameworkError(StatechartError):
     The name of the composite node.
     """
 
-    structure_owner: Framework
+    ticking_framework: Framework
     """
-    The framework that owns the children of the node.
+    The framework that ticks the node.
     """
 
     framework: Framework
@@ -939,13 +939,13 @@ class ChildrenOwnedByAnotherFrameworkError(StatechartError):
     def error_message(self) -> str:
         return (
             f"The framework '{self.framework}' changed the children of the node "
-            f"'{self.node_name}', which '{self.structure_owner}' owns."
+            f"'{self.node_name}', which '{self.ticking_framework}' ticks."
         )
 
     def suggest_correction(self) -> str:
         return (
-            f"Change the children in '{self.structure_owner}', or name the framework "
-            f"that changes them as the structuring framework of the node."
+            f"Change the children in '{self.ticking_framework}', or let the framework "
+            f"that changes them tick the node."
         )
 
 
@@ -1005,7 +1005,9 @@ class NodeWithoutTickingFrameworkError(StatechartError):
     def suggest_correction(self) -> str:
         return (
             "Compile the statechart with an executor, which names the framework of every "
-            "node its class or parent does not name, or give the node's class one."
+            "node its class or parent does not name, or give the node's class one. A "
+            "node whose class does not inherit the framework of its parent names its "
+            "framework where it is added."
         )
 
 

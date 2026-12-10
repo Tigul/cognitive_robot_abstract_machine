@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import timedelta
 
 import pytest
 
@@ -21,7 +22,12 @@ from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
 from cramph.statechart import Statechart
 from semantic_digital_twin.world import World
 
-from ..dataset.statechart_stream_mimics import TickedSynchronizerPublishingIntoList
+from ..dataset.statechart_stream_mimics import (
+    FloatVariableTrackerOfAnotherProcess,
+    NodeReachingAGoal,
+    NodeSettingAGoalWhenItStarts,
+    TickedSynchronizerPublishingIntoList,
+)
 from .test_required_context_extensions import NodeRequiringAnExtension
 from .test_statechart_stream import deliver, unstarted_ticked_synchronizer
 
@@ -77,6 +83,7 @@ def copy_in(*, framework: Framework, statechart: Statechart) -> Statechart:
         data=json.loads(json.dumps(statechart.to_json())),
         context=StatechartContext(world=World(), framework=framework),
         **ReadingFramework(reader=framework).create_kwargs(),
+        **FloatVariableTrackerOfAnotherProcess().create_kwargs(),
     )
 
 
@@ -229,6 +236,49 @@ def test_a_node_waits_for_the_update_of_the_peer_ticking_the_node_it_reads(
     )
 
 
+# %% float variables a node of another peer writes
+
+
+@pytest.fixture
+def two_peers_passing_on_a_goal() -> TwoPeers:
+    """
+    A sequence of a plan step that sets a goal when it starts and a motion step that
+    reaches that goal.
+    """
+    statechart = Statechart(
+        context=StatechartContext(world=World(), framework=Framework.CORAPLEX)
+    )
+    measuring = NodeSettingAGoalWhenItStarts(name="measure goal")
+    statechart.add_node(
+        node=Sequence(
+            name="steps",
+            nodes=[
+                measuring,
+                NodeReachingAGoal(
+                    name="reach goal",
+                    goal=measuring.goal,
+                    expected_goal=measuring.goal_when_started,
+                    ticking_framework=Framework.GISKARDPY,
+                ),
+            ],
+        )
+    )
+    return TwoPeers.from_plan_statechart(statechart=statechart)
+
+
+def test_a_node_reads_the_variable_a_node_of_another_peer_set(
+    two_peers_passing_on_a_goal: TwoPeers,
+) -> None:
+    two_peers_passing_on_a_goal.tick_in_turn(rounds=10)
+
+    assert (
+        two_peers_passing_on_a_goal.motion.node_named(
+            name="reach goal"
+        ).life_cycle_state
+        == LifeCycleValue.SUCCEEDED
+    )
+
+
 # %% what a peer compiles
 
 
@@ -296,6 +346,33 @@ def test_a_peer_keeps_the_states_of_its_own_nodes_when_another_peer_reports_them
 
     assert two_peers.plan.statechart.life_cycle_state[end] == (
         LifeCycleValue.NOT_STARTED
+    )
+
+
+# %% lost updates
+
+
+def test_a_peer_takes_over_the_states_of_a_lost_update_once_they_are_repeated(
+    two_peers: TwoPeers,
+) -> None:
+    """
+    A peer repeats the states of its nodes although they did not change, so that the
+    other peers catch up with the states an update lost on the way carried.
+    """
+    two_peers.plan.synchronizer.node_states_repeat_period = timedelta(0)
+    two_peers.plan.executor.tick()
+    two_peers.plan.synchronizer.take_published()
+
+    two_peers.plan.executor.tick()
+    deliver(
+        publisher=two_peers.plan.synchronizer, receiver=two_peers.motion.synchronizer
+    )
+    two_peers.motion.executor.tick()
+
+    assert (
+        two_peers.motion.node_named(name="steps").life_cycle_state
+        == two_peers.plan.node_named(name="steps").life_cycle_state
+        == LifeCycleValue.RUNNING
     )
 
 

@@ -458,8 +458,9 @@ def test_an_executor_that_never_ran_a_plan_connects_to_nothing(
 @dataclass(kw_only=True)
 class GiskardTickingTheGoalUntilItEnded:
     """
-    Stands in for Giskard, ticking what it is asked to execute until the statechart
-    ended, which is the only way Giskard's control loop finishes a goal by itself.
+    Stands in for Giskard and the plan executor ticking their nodes together, ticking
+    every node of what it is asked to execute until the statechart ended, which is the
+    only way Giskard's control loop finishes a goal by itself.
     """
 
     tick_limit: int = 50
@@ -476,6 +477,7 @@ class GiskardTickingTheGoalUntilItEnded:
         self.compiled = statechart
 
     def execute(self) -> None:
+        self.compiled.context.framework = None
         giskard = StatechartExecutor(
             context=self.compiled.context, extensions=[MotionControl()]
         )

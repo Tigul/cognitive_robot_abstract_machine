@@ -32,7 +32,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveTorsoAction,
 )
 from cramph.composites import Parallel, Sequence
-from cramph.data_types import LifeCycleValue, ObservationStateValue
+from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
 from cramph.exceptions import (
     CompositeNodeWithoutChildrenError,
     NodesMissingContextExtensionsError,
@@ -821,6 +821,23 @@ def test_a_pick_up_grasps_reattaches_and_lifts_as_its_own_steps(
     assert type(reattaching) is MoveBranch
     assert reattaching.new_parent is robot.left_arm.end_effector.tool_frame
     assert type(_goal_moving_the_tool(lifting)) is CartesianPose
+
+
+def test_giskard_moves_the_object_a_pick_up_reattaches(pr2_apartment_context) -> None:
+    """
+    Giskard runs the motions before and after it, and the world changing in another
+    process ends a running motion.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
+    pick_up = PickUpAction(
+        grasp_candidate=milk.grasp_candidates()[0], arm=robot.left_arm
+    )
+
+    _expanded(pick_up, extensions)
+
+    _, reattaching, _ = pick_up.nodes
+    assert reattaching.ticking_framework == Framework.GISKARDPY
 
 
 def test_a_pick_up_lifts_from_where_the_hand_closed_however_the_object_turned_in_it(

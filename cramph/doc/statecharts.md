@@ -721,7 +721,15 @@ nodes keep, through every pass of its tick, the life cycle state, observation an
 observation last applied from their framework's updates: they are inputs of the tick, never
 its outputs. A condition on such a node therefore reads its state one update late. Terminal
 nodes are ticked by every framework, from the states each copy holds, so every copy ends the
-statechart once its states say so. A copy whose context names no framework ticks every node.
+statechart once its states say so, unless their class leaves them to one framework, as
+giskardpy's do, whose observations read Giskard's controller. A copy whose context names no
+framework ticks every node.
+
+A node may set float variables that nodes of other frameworks read, such as a goal it measures
+when it starts; it names them as its `written_variables`. The copy ticking it publishes their
+values with its node states, and every other copy registers them when it compiles the node
+(`StatechartNode.set_up_ticked_elsewhere`) and takes the values over before its next tick, so
+a reader sees them one update late, like the states.
 
 #### Who may change what
 
@@ -731,16 +739,19 @@ motion nodes, and a node whose class names none takes the framework of its paren
 joins. A node on the top layer takes the framework of the executor that ticks the statechart
 (`Executor.ticking_framework`, the `framework` of its context, or Giskard for a
 `GiskardClientExecutor`), which `Executor.compile` names on the statechart. Terminal nodes are
-the exception: every framework ticks them. Every composite node may also name the framework
-that may change its children (`structuring_framework`); its `structure_owner` is that
-framework, or else the one that ticks it. A framework that is neither ticks the node as a
-stand-in and changes its children only by applying the owner's blocks. The framework of a copy
-is the `framework` of its context; a context naming none may change every node.
+the exception: every framework ticks them. A node whose class does not
+`inherits_ticking_framework`, such as a `MoveBranch`, which any framework can carry out, takes
+no framework from its parent: whoever adds it names the one that ticks it, and a framework
+compiling it without one fails rather than tick it twice. Once the statechart is shared, only
+the framework that ticks a composite node changes its children (`may_change_children`); every
+other framework holds the node as a stand-in and changes its children only by applying that
+framework's blocks. The framework of a copy is the `framework` of its context; a context
+naming none may change every node.
 
-A node choosing its child therefore chooses only in a copy of its structure owner, and gives
-up only there, in that copy's tick. In any other copy it is a stand-in that takes the chosen
-children from the owner's blocks, and the framework that ticks a chosen child runs it once it
-applied them.
+A node choosing its child therefore chooses only in the copy of the framework that ticks it,
+and gives up only there, in that copy's tick. In any other copy it is a stand-in that takes
+the chosen children from that framework's blocks, and the framework that ticks a chosen child
+runs it once it applied them.
 
 `cramph.ros`, which needs a ROS 2 installation and which nothing else in cramph imports,
 carries the updates over ROS. Every process holds one `StatechartTopic`, a
@@ -749,7 +760,9 @@ travel on, which hands each update to the synchronizer of the process that keeps
 statechart in step: a `StatechartSynchronizerOnTopic`, or a `TickedStatechartSynchronizerOnTopic`
 for the copy an executor ticks. A synchronizer follows the statechart it was last given, so one connection serves every goal
 of a long-running process. An update that cannot be applied is logged, and its publisher no
-longer counts as caught up with.
+longer counts as caught up with. A ticked copy publishes the states of its nodes again
+after `node_states_repeat_period` even when they did not change, so that a copy that lost
+an update on the way catches up with them.
 
 ## Handling failures
 

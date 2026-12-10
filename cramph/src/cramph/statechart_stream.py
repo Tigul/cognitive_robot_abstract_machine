@@ -420,6 +420,17 @@ class TickedStatechartSynchronizer(
     first are published.
     """
 
+    node_states_repeat_period: timedelta = timedelta(seconds=0.5)
+    """
+    How long unchanged states of the nodes go without being published again, so that a
+    copy missing an update lost on the way catches up with them.
+    """
+
+    _node_states_published_at: float = field(init=False, default=0.0)
+    """
+    The :func:`time.monotonic` time :attr:`published_node_states` were published at.
+    """
+
     def start_synchronizing(self, *, statechart: Statechart) -> None:
         """
         Also publishes the states of `statechart` anew, see
@@ -472,7 +483,8 @@ class TickedStatechartSynchronizer(
         :param tick_count: The tick the states are taken at.
         :return: The :meth:`take_unpublished_change_blocks`, the last of them also
             carrying the states, or a single update with the states if only they
-            changed.
+            changed or :attr:`node_states_repeat_period` passed since they were
+            published.
         """
         updates = self.take_unpublished_change_blocks()
         node_states = ReportedNodeStates.from_statechart(
@@ -481,13 +493,17 @@ class TickedStatechartSynchronizer(
             position=StreamPosition(origin=self.origin),
             ticking_framework=self.ticking_framework,
         )
+        now = time.monotonic()
         if (
             not updates
             and self.published_node_states is not None
             and node_states.reports_same_states_as(other=self.published_node_states)
+            and now - self._node_states_published_at
+            < self.node_states_repeat_period.total_seconds()
         ):
             return []
         self.published_node_states = node_states
+        self._node_states_published_at = now
         updates = updates or [
             StatechartUpdate(
                 position=StreamPosition(origin=self.origin),
