@@ -156,6 +156,7 @@ class StatechartCompiler:
         statechart.state_history.append(
             next_item=StateHistoryItem(
                 tick_count=0,
+                time=statechart.context.clock(),
                 life_cycle_state=statechart.life_cycle_state,
                 observation_state=statechart.observation_state,
             )

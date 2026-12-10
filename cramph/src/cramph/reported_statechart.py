@@ -78,6 +78,12 @@ class ReportedNodeStates(Message):
     The tick the states were taken at.
     """
 
+    time: float
+    """
+    The time the states were taken at, on the clock of the publisher's context, see
+    :attr:`~cramph.context.StatechartContext.clock`.
+    """
+
     node_ids: list[str]
     """
     The id of every reported node, in the order of the values.
@@ -136,6 +142,7 @@ class ReportedNodeStates(Message):
         return cls(
             position=position,
             tick_count=tick_count,
+            time=statechart.context.clock(),
             node_ids=[node._node_id for node in nodes],
             life_cycle_values=statechart.life_cycle_state.data[indices].tolist(),
             observation_values=statechart.observation_state.data[indices].tolist(),
@@ -194,6 +201,7 @@ class ReportedNodeStates(Message):
         statechart.state_history.append(
             next_item=StateHistoryItem(
                 tick_count=self.tick_count,
+                time=self.time,
                 life_cycle_state=statechart.life_cycle_state,
                 observation_state=statechart.observation_state,
             )

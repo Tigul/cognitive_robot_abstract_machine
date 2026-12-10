@@ -732,6 +732,13 @@ values with its node states, and every other copy registers them when it compile
 (`StatechartNode.set_up_ticked_elsewhere`) and takes the values over before its next tick, so
 a reader sees them one update late, like the states.
 
+Every snapshot of the history records the time its states were taken at
+(`StateHistoryItem.time`), on the `clock` of the context of the peer that took them, the wall
+clock unless a test gives another, and every report of node states carries it. A copy records
+the states it applies from another peer at the time that peer took them, so the history of a
+copy holds the states of every peer on one time axis, while their tick counts differ; a Gantt
+chart shows it with `uses_clock_time`.
+
 #### Who may change what
 
 Several frameworks can hold copies of one statechart. Every node names the framework that

@@ -23,33 +23,13 @@ from krrood.adapters.json_serializer import to_json
 from krrood_synchronization.messages import Sender
 from semantic_digital_twin.adapters.ros import background_node
 
+from ..dataset.stepping_clock import SteppingClock
 from ...krrood_synchronization_test.test_topic_synchronizer import (
     unique_topic,
     wait_until,
 )
 
 # %% helpers
-
-
-@dataclass(kw_only=True)
-class SteppingClock:
-    """
-    A clock that only moves when a test moves it.
-    """
-
-    now: float = 0.0
-    """
-    The time this clock currently reads.
-    """
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, *, seconds: float) -> None:
-        """
-        Let `seconds` pass.
-        """
-        self.now += seconds
 
 
 def announcement_message(*, statechart_id: UUID, peer: Sender) -> std_msgs.msg.String:

@@ -60,6 +60,10 @@ class HeartbeatNode:
     """
 
     def __post_init__(self) -> None:
+        """
+        Create :attr:`node` beside :attr:`owner` and start spinning it on
+        :attr:`thread`.
+        """
         self.node = rclpy.create_node(
             f"{self.owner.get_name()}_heartbeat",
             context=self.owner.context,
@@ -196,6 +200,9 @@ class StatechartPresence:
     """
 
     def __post_init__(self) -> None:
+        """
+        Start announcing and receiving on a :class:`HeartbeatNode` of its own.
+        """
         self.heartbeat_node = HeartbeatNode(owner=self.node)
         self.publisher = self.heartbeat_node.node.create_publisher(
             std_msgs.msg.String, topic=self.topic_name, qos_profile=10

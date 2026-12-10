@@ -69,8 +69,8 @@ from cramph.executor import ExecutorExtension, StatechartExecutor
 from ...cramph_test.dataset.statechart_stream_mimics import (
     TickedSynchronizerPublishingIntoList,
 )
+from ...cramph_test.dataset.stepping_clock import SteppingClock
 from ...cramph_test.test_ros.test_statechart_presence import (
-    SteppingClock,
     announcement_message,
     let_announcements_stop,
 )

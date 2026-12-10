@@ -919,6 +919,7 @@ class Statechart(SubclassJSONSerializer):
             self.state_history.append(
                 next_item=StateHistoryItem(
                     tick_count=self.context.tick_count,
+                    time=self.context.clock(),
                     life_cycle_state=self.life_cycle_state,
                     observation_state=self.observation_state,
                 )
@@ -1073,6 +1074,7 @@ class Statechart(SubclassJSONSerializer):
             self.state_history.append(
                 next_item=StateHistoryItem(
                     tick_count=self.context.tick_count,
+                    time=self.context.clock(),
                     life_cycle_state=self.life_cycle_state,
                     observation_state=self.observation_state,
                     cancelled_by=cancelling_node,
@@ -1159,6 +1161,7 @@ class Statechart(SubclassJSONSerializer):
         path: Path = Path("ganttchart.pdf"),
         context: StatechartContext | None = None,
         second_length_in_cm: float = 2.0,
+        uses_clock_time: bool = False,
     ) -> None:
         """
         Renders a Gantt chart of :attr:`state_evolution_history` and saves it at `path`.
@@ -1167,9 +1170,14 @@ class Statechart(SubclassJSONSerializer):
         :param context: If given, the x-axis is scaled to seconds using its
             :attr:`~StatechartContext.tick_duration` instead of ticks.
         :param second_length_in_cm: Width in cm of one second on the x-axis.
+        :param uses_clock_time: Whether the x-axis shows the seconds the snapshots were
+            taken at, see :attr:`HistoryGanttChartPlotter.uses_clock_time`.
         """
         HistoryGanttChartPlotter(
-            statechart=self, second_width_in_cm=second_length_in_cm, context=context
+            statechart=self,
+            second_width_in_cm=second_length_in_cm,
+            context=context,
+            uses_clock_time=uses_clock_time,
         ).plot_gantt_chart(file_name=path)
 
     def to_json(self, **kwargs: Any) -> dict[str, Any]:
