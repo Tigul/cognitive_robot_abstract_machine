@@ -34,10 +34,10 @@ from krrood_synchronization.stream_participants import StreamParticipant
 
 
 @dataclass(kw_only=True)
-class SynchronizerPublishingIntoList(StatechartSynchronizer):
+class TickedSynchronizerPublishingIntoList(TickedStatechartSynchronizer):
     """
-    Publishes the updates of a copy of a statechart into a list, as the JSON a topic
-    carries.
+    Publishes the updates of the copy of a statechart its executor ticks into a list, as
+    the JSON a topic carries.
     """
 
     published: list[JSONData] = field(default_factory=list)
@@ -56,16 +56,6 @@ class SynchronizerPublishingIntoList(StatechartSynchronizer):
         published = self.published
         self.published = []
         return published
-
-
-@dataclass(kw_only=True)
-class TickedSynchronizerPublishingIntoList(
-    TickedStatechartSynchronizer, SynchronizerPublishingIntoList
-):
-    """
-    Publishes the updates of the copy of a statechart its executor ticks into a list,
-    see :class:`SynchronizerPublishingIntoList`.
-    """
 
 
 # %% another stream

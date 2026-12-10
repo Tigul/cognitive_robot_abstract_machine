@@ -88,12 +88,12 @@ class StatechartUpdate(Message):
 
 
 @dataclass(kw_only=True)
-class StatechartSynchronizer(ReceivingParticipant, ABC):
+class StatechartSynchronizer(ReceivingParticipant):
     """
     Keeps a copy of a statechart that no executor of its process ticks in step with its
-    other copies: publishes the blocks the copy made, see :meth:`publish_change_blocks`,
-    and applies only the updates of the other copies, each once and as soon as the
-    process caught up with what it requires.
+    other copies: applies their updates, each once and as soon as the process caught up
+    with what it requires. Such a copy changes nothing, so it publishes nothing; the
+    copies that tick publish, see :class:`TickedStatechartSynchronizer`.
     """
 
     sender: Sender
@@ -114,20 +114,12 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
     The copy kept in step, see :meth:`start_synchronizing`.
     """
 
-    published_change_block_count: int = field(init=False, default=0)
-    """
-    How many blocks of :attr:`statechart` were published or left to its document.
-    """
-
     update_poll_interval: timedelta = timedelta(seconds=0.01)
     """
     The time between two looks at whether the copy caught up, see
     :meth:`wait_for_update`.
     """
 
-    _sequence_numbers_of_earlier_statecharts: dict[UUID, int] = field(
-        default_factory=dict, init=False, repr=False
-    )
     """
     The position of the message published last in the stream of every statechart kept in
     step before :attr:`statechart`, by statechart id.
@@ -166,24 +158,11 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
         Keep `statechart` in step from now on, after the blocks it holds now, which are
         left to the document it was handed over in, and mark it as shared.
 
-        It continues the stream of its id where an earlier run left it, and drops the
-        updates held back and the divergences of the previous statechart.
+        It drops the updates held back and the divergences of the previous statechart.
         """
         statechart.is_shared = True
-        with self._publication_lock, self._application_lock:
-            if self.statechart is not None:
-                self._sequence_numbers_of_earlier_statecharts[
-                    self.statechart.statechart_id
-                ] = self.published_sequence_number
+        with self._application_lock:
             self.statechart = statechart
-            self.published_sequence_number = (
-                self._sequence_numbers_of_earlier_statecharts.get(
-                    statechart.statechart_id, 0
-                )
-            )
-            self.published_change_block_count = len(
-                statechart.structure_change_recorder.change_blocks
-            )
             self._drop_held_back_messages()
             self.forget_divergences()
 
@@ -195,82 +174,6 @@ class StatechartSynchronizer(ReceivingParticipant, ABC):
         if self.statechart is None:
             raise NoStatechartSynchronizedError()
         return MessageOrigin(sender=self.sender, model_id=self.statechart.statechart_id)
-
-    # %% publishing
-
-    @abstractmethod
-    def publish(self, *, message: Message) -> None:
-        """
-        Number `message` as the next message of this stream and send it to the
-        synchronizer of every other copy.
-        """
-        raise NotImplementedError
-
-    def publish_change_blocks(self) -> None:
-        """
-        Publish the :meth:`take_unpublished_change_blocks`, in order; the states of the
-        nodes are the ticking copy's to publish.
-        """
-        for update in self.take_unpublished_change_blocks():
-            self.publish(message=update)
-
-    def take_unpublished_change_blocks(self) -> list[StatechartUpdate]:
-        """
-        :return: One update per block :attr:`statechart` made since the last call,
-            without node states, each requiring what this copy applied of the other
-            copies of :attr:`statechart` and what the :attr:`required_participants`
-            contain now.
-        """
-        return self._create_updates(change_blocks=self._take_unpublished_blocks())
-
-    def _take_unpublished_blocks(self) -> list[StatechartChangeBlock]:
-        """
-        :return: The blocks :attr:`statechart` made, rather than received, since the
-            last call.
-        """
-        change_blocks = self.statechart.structure_change_recorder.change_blocks
-        made_blocks = [
-            block
-            for block in change_blocks[self.published_change_block_count :]
-            if not block.was_received
-        ]
-        self.published_change_block_count = len(change_blocks)
-        return made_blocks
-
-    def _create_updates(
-        self, *, change_blocks: list[StatechartChangeBlock]
-    ) -> list[StatechartUpdate]:
-        """
-        :return: One update per block of `change_blocks`, without node states, each
-            requiring what :meth:`take_unpublished_change_blocks` says.
-        """
-        required_positions = self._required_positions()
-        return [
-            StatechartUpdate(
-                position=StreamPosition(origin=self.origin),
-                required_positions=required_positions,
-                change_block=block,
-            )
-            for block in change_blocks
-        ]
-
-    def _required_positions(self) -> list[StreamPosition]:
-        """
-        :return: What this copy applied of the other copies of :attr:`statechart` and
-            what the :attr:`required_participants` contain now.
-        """
-        return [
-            *(
-                position
-                for position in self.applied_positions
-                if position.origin.model_id == self.statechart.statechart_id
-            ),
-            *(
-                position
-                for participant in self.required_participants
-                for position in participant.contained_positions
-            ),
-        ]
 
     # %% applying the updates of the other copies
 
@@ -431,13 +334,94 @@ class TickedStatechartSynchronizer(
     The :func:`time.monotonic` time :attr:`published_node_states` were published at.
     """
 
+    published_change_block_count: int = field(init=False, default=0)
+    """
+    How many blocks of :attr:`statechart` were published or left to its document.
+    """
+
+    _sequence_numbers_of_earlier_statecharts: dict[UUID, int] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    """
+    How far this synchronizer published the stream of each statechart it kept in step
+    before, by statechart id.
+    """
+
     def start_synchronizing(self, *, statechart: Statechart) -> None:
         """
-        Also publishes the states of `statechart` anew, see
+        Also continues the stream of the id of `statechart` where an earlier run left
+        it, and publishes the states of `statechart` anew, see
         :meth:`StatechartSynchronizer.start_synchronizing`.
         """
-        super().start_synchronizing(statechart=statechart)
-        self.published_node_states = None
+        with self._publication_lock:
+            if self.statechart is not None:
+                self._sequence_numbers_of_earlier_statecharts[
+                    self.statechart.statechart_id
+                ] = self.published_sequence_number
+            super().start_synchronizing(statechart=statechart)
+            self.published_sequence_number = (
+                self._sequence_numbers_of_earlier_statecharts.get(
+                    statechart.statechart_id, 0
+                )
+            )
+            self.published_change_block_count = len(
+                statechart.structure_change_recorder.change_blocks
+            )
+            self.published_node_states = None
+
+    # %% publishing
+
+    @abstractmethod
+    def publish(self, *, message: Message) -> None:
+        """
+        Number `message` as the next message of this stream and send it to the
+        synchronizer of every other copy.
+        """
+        raise NotImplementedError
+
+    def _take_unpublished_block_updates(self) -> list[StatechartUpdate]:
+        """
+        :return: One update per block :attr:`statechart` made, rather than received,
+            since the last call, without node states, each requiring what this copy
+            applied of the other copies and what the :attr:`required_participants`
+            contain now.
+        """
+        change_blocks = self.statechart.structure_change_recorder.change_blocks
+        made_blocks = [
+            block
+            for block in change_blocks[self.published_change_block_count :]
+            if not block.was_received
+        ]
+        self.published_change_block_count = len(change_blocks)
+        required_positions = self._required_positions()
+        return [
+            StatechartUpdate(
+                position=StreamPosition(origin=self.origin),
+                required_positions=required_positions,
+                change_block=block,
+            )
+            for block in made_blocks
+        ]
+
+    def _required_positions(self) -> list[StreamPosition]:
+        """
+        :return: What this copy applied of the other copies of :attr:`statechart` and
+            what the :attr:`required_participants` contain now.
+        """
+        return [
+            *(
+                position
+                for position in self.applied_positions
+                if position.origin.model_id == self.statechart.statechart_id
+            ),
+            *(
+                position
+                for participant in self.required_participants
+                for position in participant.contained_positions
+            ),
+        ]
+
+    # %% handing over and ticking
 
     def mark_handed_over(self) -> StreamPosition:
         """
@@ -481,12 +465,12 @@ class TickedStatechartSynchronizer(
     def take_unpublished_updates(self, *, tick_count: int) -> list[StatechartUpdate]:
         """
         :param tick_count: The tick the states are taken at.
-        :return: The :meth:`take_unpublished_change_blocks`, the last of them also
+        :return: The :meth:`_take_unpublished_block_updates`, the last of them also
             carrying the states, or a single update with the states if only they
             changed or :attr:`node_states_repeat_period` passed since they were
             published.
         """
-        updates = self.take_unpublished_change_blocks()
+        updates = self._take_unpublished_block_updates()
         node_states = ReportedNodeStates.from_statechart(
             statechart=self.statechart,
             tick_count=tick_count,

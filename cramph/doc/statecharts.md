@@ -692,15 +692,16 @@ per block its copy made, and the states of the nodes its framework ticks if they
 holds the updates of the other copies and applies them before the next tick, so a tick never
 sees the structure change under it, and writes only the states of nodes another framework
 ticks. A `StatechartSynchronizer` keeps a copy no executor ticks, handed to it with
-`start_synchronizing`: it applies the updates as they arrive, and publishes the blocks its
-copy made with `publish_change_blocks()`, without node states, which are the ticking copy's
-to publish. Both apply each update of the other copies once and in order, and ignore their
-own.
+`start_synchronizing`, such as a client following what Giskard runs or an inspector: it
+applies the updates as they arrive and publishes nothing, since only a copy that ticks
+changes the statechart. Both apply each update of the other copies once and in order, and
+ignore their own.
 
 An update names the positions of the other streams its process contains, such as the changes
 of its world, and what its copy applied of the other copies. The receiving process has to
 hold those first, since a block may refer to a body that world added. What carries the
-updates between processes is left to a subclass of either synchronizer.
+updates between processes is left to a subclass of either synchronizer: one that receives
+for a `StatechartSynchronizer`, one that also publishes for a `TickedStatechartSynchronizer`.
 
 Every copy publishes its blocks whole. The receiver reads them as the framework of its
 context (`ReadingFramework`): it builds the nodes that framework ticks, and a stand-in for every

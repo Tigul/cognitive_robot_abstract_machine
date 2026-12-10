@@ -78,10 +78,6 @@ class StatechartSynchronizerOnTopic(StatechartSynchronizer):
         super().record_divergence(divergence=divergence)
         self.topic.log_divergence(divergence=divergence)
 
-    def publish(self, *, message: Message) -> None:
-        with self.numbering_as_next(message=message):
-            self.topic.send(message=message)
-
 
 @dataclass(kw_only=True)
 class TickedStatechartSynchronizerOnTopic(
@@ -91,3 +87,7 @@ class TickedStatechartSynchronizerOnTopic(
     Keeps the copy of a statechart that its executor ticks in step over a
     :class:`StatechartTopic`, see :class:`TickedStatechartSynchronizer`.
     """
+
+    def publish(self, *, message: Message) -> None:
+        with self.numbering_as_next(message=message):
+            self.topic.send(message=message)

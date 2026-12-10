@@ -26,13 +26,13 @@ from cramph.node import ReadingFramework
 from cramph.nodes_for_testing import ConstTrueNode, NodeSucceedingOnObservingTrue
 from cramph.reported_statechart import ReportedNodeStates
 from cramph.statechart import Statechart
+from cramph.statechart_stream import StatechartSynchronizer
 from krrood_synchronization.messages import ReceivedMessage, Sender, StreamPosition
 from semantic_digital_twin.world import World
 
 from ..dataset.statechart_stream_mimics import (
     ParticipantOfAnotherStream,
     StatechartIdReplacingTheStatechart,
-    SynchronizerPublishingIntoList,
     TickedSynchronizerPublishingIntoList,
 )
 from .test_composite_node_choosing_its_child import ChooserAnsweringInTurn
@@ -60,8 +60,8 @@ def copy_from_document(*, statechart: Statechart) -> Statechart:
 
 def deliver(
     *,
-    publisher: SynchronizerPublishingIntoList,
-    receiver: SynchronizerPublishingIntoList,
+    publisher: TickedSynchronizerPublishingIntoList,
+    receiver: StatechartSynchronizer,
 ) -> None:
     """
     Hand every update `publisher` published since the last delivery to `receiver`,
@@ -73,14 +73,12 @@ def deliver(
         receiver.receive(received=received)
 
 
-def unstarted_synchronizer(*, node_name: str) -> SynchronizerPublishingIntoList:
+def unstarted_synchronizer(*, node_name: str) -> StatechartSynchronizer:
     """
     :return: A synchronizer of the process `node_name` that keeps no statechart in step
         yet.
     """
-    return SynchronizerPublishingIntoList(
-        sender=Sender(node_name=node_name, process_id=1)
-    )
+    return StatechartSynchronizer(sender=Sender(node_name=node_name, process_id=1))
 
 
 def unstarted_ticked_synchronizer(
@@ -100,12 +98,12 @@ def synchronizer_of(
     statechart: Statechart,
     node_name: str = "server",
     required_participants: list[ParticipantOfAnotherStream] | None = None,
-) -> SynchronizerPublishingIntoList:
+) -> StatechartSynchronizer:
     """
     :return: A synchronizer keeping `statechart` in step from now on, in the process
         `node_name`, as a copy no executor ticks.
     """
-    synchronizer = SynchronizerPublishingIntoList(
+    synchronizer = StatechartSynchronizer(
         sender=Sender(node_name=node_name, process_id=1),
         required_participants=required_participants or [],
     )
@@ -152,7 +150,7 @@ class FollowedRun:
     Keeps :attr:`statechart` in step, taking it from :attr:`executor`.
     """
 
-    follower: SynchronizerPublishingIntoList
+    follower: StatechartSynchronizer
     """
     Keeps a copy of :attr:`statechart` built from its document in step.
     """
@@ -526,7 +524,7 @@ class UpdateFailingBeforeAnother:
     update of a third copy it can apply, until its world caught up.
     """
 
-    client: SynchronizerPublishingIntoList
+    client: StatechartSynchronizer
     """
     Keeps the copy of the client in step.
     """
@@ -536,7 +534,7 @@ class UpdateFailingBeforeAnother:
     Published the states of a node the copy of the client does not hold.
     """
 
-    third: SynchronizerPublishingIntoList
+    third: TickedSynchronizerPublishingIntoList
     """
     Published a node it added to its copy.
     """
@@ -557,7 +555,7 @@ def update_failing_before_another(
         node_name="client",
         required_participants=[client_world],
     )
-    third = synchronizer_of(
+    third = ticked_synchronizer_of(
         statechart=copy_from_document(statechart=statechart), node_name="third"
     )
     statechart.add_node(node=node_arriving_at_once(name="never published"))
@@ -567,7 +565,7 @@ def update_failing_before_another(
     world_change = server_world.publish_change()
     server.publish_changes(tick_count=0)
     third.statechart.add_node(node=node_arriving_at_once(name="added by the third"))
-    third.publish_change_blocks()
+    third.publish_changes(tick_count=0)
     deliver(publisher=server, receiver=client)
     deliver(publisher=third, receiver=client)
     client_world.record_applied(position=world_change)
@@ -627,7 +625,7 @@ class ClientChangeAppliedOnTheServer:
     Keeps the statechart of the server in step.
     """
 
-    client: SynchronizerPublishingIntoList
+    client: TickedSynchronizerPublishingIntoList
     """
     Keeps the copy of the client in step.
     """
@@ -642,11 +640,11 @@ def client_change_applied_on_the_server(
     """
     statechart = Statechart(context=statechart_context)
     server = ticked_synchronizer_of(statechart=statechart)
-    client = synchronizer_of(
+    client = ticked_synchronizer_of(
         statechart=copy_from_document(statechart=statechart), node_name="client"
     )
     client.statechart.add_node(node=node_arriving_at_once(name="added"))
-    client.publish_change_blocks()
+    client.publish_changes(tick_count=0)
     deliver(publisher=client, receiver=server)
     server.apply_ready_messages()
     return ClientChangeAppliedOnTheServer(server=server, client=client)
@@ -676,6 +674,7 @@ def test_a_copy_caught_up_with_what_it_published_itself(
     server.publish_changes(tick_count=0)
 
     deliver(publisher=server, receiver=client)
+    client.apply_ready_messages()
 
     assert client.has_caught_up_with(position=server.latest_published_position)
 
@@ -691,11 +690,11 @@ def test_a_ticked_copy_applies_an_update_before_its_next_tick(
     server = unstarted_ticked_synchronizer(node_name="server")
     executor = StatechartExecutor(context=statechart_context, extensions=[server])
     executor.compile(statechart=statechart)
-    client = synchronizer_of(
+    client = ticked_synchronizer_of(
         statechart=copy_from_document(statechart=statechart), node_name="client"
     )
     client.statechart.add_node(node=node_arriving_at_once(name="added"))
-    client.publish_change_blocks()
+    client.publish_changes(tick_count=0)
     deliver(publisher=client, receiver=server)
     structure_before_the_tick = structure(statechart=statechart)
 
@@ -716,36 +715,20 @@ def test_a_ticked_copy_does_not_publish_back_a_block_it_applied(
     server = unstarted_ticked_synchronizer(node_name="server")
     executor = StatechartExecutor(context=statechart_context, extensions=[server])
     executor.compile(statechart=statechart)
-    client = synchronizer_of(
+    client = ticked_synchronizer_of(
         statechart=copy_from_document(statechart=statechart), node_name="client"
     )
     deliver(publisher=server, receiver=client)
+    client.apply_ready_messages()
     client.statechart.add_node(node=node_arriving_at_once(name="added"))
-    client.publish_change_blocks()
+    client.publish_changes(tick_count=0)
     deliver(publisher=client, receiver=server)
 
     executor.tick()
     deliver(publisher=server, receiver=client)
+    client.apply_ready_messages()
 
     assert [node.name for node in client.statechart.nodes] == ["delay", "added"]
-
-
-def test_the_change_blocks_of_a_copy_are_published_without_node_states(
-    statechart_context: StatechartContext,
-) -> None:
-    """
-    A copy that is not ticked holds the states of the copies that tick, which are theirs
-    to publish.
-    """
-    statechart = Statechart(context=statechart_context)
-    client = synchronizer_of(
-        statechart=copy_from_document(statechart=statechart), node_name="client"
-    )
-    client.statechart.add_node(node=node_arriving_at_once(name="added"))
-
-    updates = client.take_unpublished_change_blocks()
-
-    assert [update.node_states for update in updates] == [None]
 
 
 # %% what a copy builds of the nodes another copy adds
@@ -764,7 +747,7 @@ def node_looking_at_the_scene() -> NodeSucceedingOnObservingTrue:
 
 def follower_in(
     *, framework: Framework, statechart: Statechart
-) -> SynchronizerPublishingIntoList:
+) -> StatechartSynchronizer:
     """
     :return: A synchronizer of a process of `framework` that keeps the copy of
         `statechart` it read from its document in step.
@@ -875,6 +858,7 @@ def test_a_copy_that_published_follows_the_next_statechart(
     server.publish_changes(tick_count=0)
 
     deliver(publisher=server, receiver=client)
+    client.apply_ready_messages()
 
     assert structure(statechart=client.statechart) == structure(
         statechart=next_statechart
