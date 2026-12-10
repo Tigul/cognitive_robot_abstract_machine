@@ -7,6 +7,5 @@ Plan:
 6. history items carry time; merged history; plotters on time axis
 7. statechart fetch service + inspector on the topic; feedback payloads and ReportedStatechart go
 8. docs, description, records
-Done: steps 0-1 (1b50b2f1aa); steps 2-3 (00c96ea1ff, local, unpushed): GiskardPeerExecutor, goal statechart_position, copies build only own nodes, ownership only once shared, giskardpy terminal nodes Giskard-only (deviation, report), RealRobotPlanExecutor tick_duration 0.05 s (provisional).
-Blocked: real stretch demo process-boundary test - PlaceAction (HasVariablePoses) sets float variables Giskard's motions read; asked user how to carry them.
-Next: that decision, push, steps 4-8; ask about structuring_framework (only tests set it).
+Done: steps 0-1 (1b50b2f1aa); steps 2-3 (00c96ea1ff, local, unpushed). Uncommitted: written_variables travel with node states (stand-ins register them); MoveBranch inherits no framework, reattach names Giskard (user's call); RealRobotPlanExecutor gets RosNodeAccess; structuring_framework/structure_owner removed and statechart_synchronization_plan.md deleted (user, 2026-12-10).
+Next: real stretch demo green, ORM regen, suites, commit, push; steps 4-8. Ask: 0.05 s tick default.
