@@ -88,7 +88,7 @@ items:
   - statechart-synchronizer
   status: in progress
   session: local session a5274d5e-6c0e-4884-871b-4b64149a55e5
-  notes: 'Grown to the rest of the plan (user, 2026-12-10): partitioned ticking (coraplex ticks its own nodes on the robot, Giskard only motion nodes; cross-peer conditions read life cycle and observation, one message late), the inspector on the topic, cancellation and peer liveness, a common history clock. Done before: child choices as change blocks, whole blocks read per framework, tick owners, the synchronizer role split. Promoted once cram2#1141 lands. Labels: api-break, new-feature, bug-fix.'
+  notes: 'Holds the rest of the plan (user, 2026-12-10): partitioned ticking (coraplex ticks its own nodes on the robot, Giskard only motion nodes; cross-peer conditions read life cycle and observation, one message late), cancellation and peer liveness, a common history clock, and the inspector joining a running statechart from a snapshot on the topic; the feedback payloads and ReportedStatechart are gone. All steps pushed, base and cram2/main merged. Promoted once cram2#1141 lands. Open: the 0.5 s node_states_repeat_period. Labels: api-break, new-feature, bug-fix.'
 - id: partitioned-ticking
   title: Each peer ticks only the nodes it owns
   branch: null
