@@ -1263,14 +1263,18 @@ class CompositeNodeChoosingItsChild(SucceedsOnObservingTrue, CompositeNode):
         self.success_condition = logic_or(self.success_condition, child.is_succeeded)
         self.statechart.request_rebuild(node=self)
 
-    def restore_chosen_children(self, *, children: list[StatechartNode]) -> None:
+    def restore_chosen_children(
+        self, *, children: list[StatechartNode], ran_out_of_children: bool
+    ) -> None:
         """
         Take `children` as the children this node chose, as written by the statechart it
         was sent from, whose conditions already wire them.
 
         :param children: Children of this node, in the order they were chosen.
+        :param ran_out_of_children: Whether the node was told that no child is left.
         """
         self._chosen_children = list(children)
+        self._out_of_children = ran_out_of_children
         self._structure_change_recorder._record_changed_chosen_children(node=self)
 
     def _record_structure(self, *, recorder: StructureChangeRecorder) -> None:
@@ -1306,8 +1310,14 @@ class CompositeNodeChoosingItsChild(SucceedsOnObservingTrue, CompositeNode):
     def give_up(self) -> None:
         """
         Fail, because no child is left to run.
+
+        :raises ChildrenOwnedByAnotherFrameworkError: If the framework running the
+            statechart may not change the children of this node, see
+            :attr:`~cramph.node.CompositeNode.may_change_children`.
         """
+        self.check_may_change_children()
         self._out_of_children = True
+        self._structure_change_recorder._record_changed_chosen_children(node=self)
         self.statechart.request_rebuild(node=self)
 
     def on_reset(self) -> None:

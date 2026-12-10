@@ -8,28 +8,24 @@ import logging
 import os
 from dataclasses import dataclass, field
 
-import json
-
 from typing_extensions import Callable, Self
 
 import rclpy
 from json_msgs.action import JsonAction
 from rclpy.node import Node
-from std_msgs.msg import String
 from sqlalchemy.orm import sessionmaker
 
 from giskardpy.exceptions import NoControlledJointsError
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
-from giskardpy.middleware.ros2.child_choices import (
-    ChildChoiceMessage,
-    ChildSentByClient,
-    child_choices_topic,
-)
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
+from cramph.ros.statechart_fetching import StatechartFetchServer
+from cramph.ros.statechart_presence import StatechartPresence
+from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
-from cramph.reported_statechart import NodeStatesPublisher
-from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
+from cramph.ros.statechart_topic import (
+    StatechartTopic,
+    TickedStatechartSynchronizerOnTopic,
+)
 from giskardpy.middleware.ros2.feedback_publisher import ActionFeedbackPublisher
 from giskardpy.middleware.ros2.graceful_shutdown import GracefulShutdownSignals
 from giskardpy.middleware.ros2.cycle_counter import CycleCounter
@@ -65,8 +61,8 @@ from semantic_digital_twin.world_description.connections import ActiveConnection
 from semantic_digital_twin.world_source import WorldSource
 from giskardpy.motion_control import MotionControl, WorldStateTrajectoryRecording
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
-from cramph.composites import ChildChooserAccess
 from cramph.context import StatechartContext
+from cramph.data_types import Framework
 from cramph.executor import StatechartExecutor
 from giskardpy.motion_statechart.debug_expression_publisher import (
     DebugExpressionPublishing,
@@ -164,6 +160,14 @@ class Giskard:
     Serves the whole world to processes that join later.
     """
 
+    statechart_fetch_server: StatechartFetchServer | None = field(
+        init=False, default=None
+    )
+    """
+    Serves the snapshot of the motion statechart of the running goal to the processes
+    that join it, such as an inspector.
+    """
+
     @classmethod
     def standalone(
         cls, *, world_source: WorldSource, qp_controller_config: QPControllerConfig
@@ -211,10 +215,11 @@ class Giskard:
             appends_every_tick=False
         )
         self.world = self.world_source.create_world()
+        context = StatechartContext(world=self.world, framework=Framework.GISKARDPY)
         with self.world.modify_world():
             clear_memoization_cache(self.world)
             self.executor = StatechartExecutor(
-                context=StatechartContext(world=self.world),
+                context=context,
                 pacer=self.robot_interface_config.create_pacer(),
                 extensions=[
                     RosNodeAccess(ros_node=background_node.get_node()),
@@ -226,6 +231,10 @@ class Giskard:
 
         self.setup_world_model_ros_interface()
         self.motion_server = self.create_motion_server()
+        self.statechart_fetch_server = StatechartFetchServer(
+            node=background_node.get_node(),
+            synchronizer=self.motion_server.statechart_synchronizer,
+        )
         node_logger.info("Connecting to the robot.")
         self.robot_interface_config.attach(giskard=self)
         self.robot_interface_config.connect()
@@ -241,12 +250,15 @@ class Giskard:
             action_type=JsonAction,
         )
         client_watchdog = ClientWatchdog(
-            presence=HeartbeatPresence(node=background_node.get_node()),
+            presence=StatechartPresence(
+                node=background_node.get_node(),
+                peer=self.world_synchronizer.origin.sender,
+            ),
         )
         outgoing_world_updates = OutgoingWorldUpdates(
             world_synchronizer=self.world_synchronizer
         )
-        statechart_synchronizer = StatechartSynchronizerOnTopic(
+        statechart_synchronizer = TickedStatechartSynchronizerOnTopic(
             sender=self.world_synchronizer.origin.sender,
             topic=StatechartTopic(node=background_node.get_node()),
             required_participants=[self.world_synchronizer],
@@ -256,18 +268,12 @@ class Giskard:
             executor=self.executor,
             action_server=action_server,
             outgoing_world_updates=outgoing_world_updates,
-            node_states_publisher=NodeStatesPublisher(
-                sender=self.world_synchronizer.origin.sender
-            ),
             statechart_synchronizer=statechart_synchronizer,
         )
         cycle_counter = CycleCounter()
         world_updates = IncomingWorldUpdates(
             world_synchronizer=self.world_synchronizer,
             model_reload_synchronizer=self.model_reload_synchronizer,
-        )
-        self.receive_child_choices(
-            world_updates=world_updates, action_server=action_server
         )
         control_loop = ControlLoop(
             executor=self.executor,
@@ -292,29 +298,6 @@ class Giskard:
             debug_expression_publishing=self.debug_expression_publishing,
             trajectory_recording=self.trajectory_recording,
             statechart_synchronizer=statechart_synchronizer,
-        )
-
-    def receive_child_choices(
-        self, *, world_updates: IncomingWorldUpdates, action_server: ActionServerHandler
-    ) -> None:
-        """
-        Let the nodes of a goal that choose their child run the children the client
-        sends for them.
-        """
-        chooser = ChildSentByClient(
-            world_updates=world_updates, action_server=action_server
-        )
-        self.executor.context.add_extension(
-            extension=ChildChooserAccess(choosers=[chooser])
-        )
-        node = background_node.get_node()
-        node.create_subscription(
-            String,
-            child_choices_topic(node.get_name()),
-            lambda message: chooser.receive(
-                message=ChildChoiceMessage.from_json(data=json.loads(message.data))
-            ),
-            10,
         )
 
     def setup_world_model_ros_interface(self):
@@ -389,6 +372,8 @@ class Giskard:
             self.model_reload_synchronizer.close()
         if self.world_fetcher is not None:
             self.world_fetcher.close()
+        if self.statechart_fetch_server is not None:
+            self.statechart_fetch_server.close()
         if self.motion_server is not None:
             self.motion_server.client_watchdog.presence.stop()
             self.motion_server.action_server.close()

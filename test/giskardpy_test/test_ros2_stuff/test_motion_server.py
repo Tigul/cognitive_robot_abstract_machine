@@ -2,11 +2,7 @@
 Tests of the goal life cycle of :class:`MotionServer`.
 """
 
-from cramph.reported_statechart import (
-    NodeStatesPublisher,
-    ReportedNodeStates,
-    StatechartPayloadKey,
-)
+from cramph.reported_statechart import ReportedNodeStates
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +13,8 @@ import pytest
 from cramph.executor import NoPacing
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import GoalOutcome
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
+from cramph.ros.statechart_presence import StatechartPresence
+from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.command_publishing import CommandPublisher
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from giskardpy.middleware.ros2.exceptions import (
@@ -66,9 +63,14 @@ from cramph.executor import ExecutorExtension, StatechartExecutor
 
 
 from ...cramph_test.dataset.statechart_stream_mimics import (
-    SynchronizerPublishingIntoList,
+    TickedSynchronizerPublishingIntoList,
 )
-from .test_client_presence import SteppingClock, heartbeat_of, let_heartbeats_stop
+from ...cramph_test.dataset.stepping_clock import SteppingClock
+from ...cramph_test.test_ros.test_statechart_presence import (
+    announcement_message,
+    let_announcements_stop,
+)
+from ...krrood_synchronization_test.test_topic_synchronizer import unique_topic
 
 # %% mimics of the ros facing collaborators
 
@@ -244,13 +246,6 @@ class WorldUpdatesMimic:
     @property
     def has_pending_model_change(self) -> bool:
         return self.pending_model_change
-
-
-def giskard_node_states_publisher() -> NodeStatesPublisher:
-    """
-    :return: A publisher of the node states the feedback and the result of a goal report.
-    """
-    return NodeStatesPublisher(sender=Sender(node_name="giskard", process_id=0))
 
 
 @dataclass(kw_only=True)
@@ -451,9 +446,9 @@ class CycleWatchingGoalCanceler(InputSynchronizer):
 @dataclass(kw_only=True)
 class CycleWatchingClientDisconnector(InputSynchronizer):
     """
-    Watches the completed cycles from inside the control loop and lets the client of the
-    goal disappear once enough of them passed, standing in for a client that dies in the
-    middle of a never-ending motion.
+    Watches the completed cycles from inside the control loop, lets the client of the
+    goal announce the statechart Giskard runs and later disappear, standing in for a
+    client that dies in the middle of a never-ending motion.
     """
 
     cycle_counter: CycleCounter = None
@@ -461,9 +456,19 @@ class CycleWatchingClientDisconnector(InputSynchronizer):
     The counter that is watched.
     """
 
-    client_presence: HeartbeatPresence | None = None
+    client_presence: StatechartPresence | None = None
     """
-    The check that stops reporting the client as present.
+    The presence of Giskard, which hears the client's announcements.
+    """
+
+    client: Sender | None = None
+    """
+    The client that announces itself and leaves.
+    """
+
+    ticks_until_first_announcement: int = 0
+    """
+    How many ticks to observe before the client announces itself.
     """
 
     ticks_until_disconnect: int = 5
@@ -471,73 +476,30 @@ class CycleWatchingClientDisconnector(InputSynchronizer):
     How many ticks to observe before the client leaves.
     """
 
-    disconnected: bool = field(init=False, default=False)
-    """
-    Whether the client's heartbeats have already been let to stop.
-    """
-
-    def apply(self) -> bool:
-        if not self.disconnected and (
-            self.cycle_counter.completed_cycles >= self.ticks_until_disconnect
-        ):
-            let_heartbeats_stop(self.client_presence)
-            self.disconnected = True
-        return False
-
-
-@dataclass(kw_only=True)
-class CycleWatchingLateClientDisconnector(CycleWatchingClientDisconnector):
-    """
-    Lets the client of the goal announce itself only once the motion is running, and
-    disappear later, standing in for a client whose first heartbeat arrives after its
-    goal was accepted.
-    """
-
-    client: Sender | None = None
-    """
-    The client that announces itself late.
-    """
-
-    ticks_until_first_heartbeat: int = 2
-    """
-    How many ticks to observe before the client announces itself.
-    """
-
     announced: bool = field(init=False, default=False)
     """
     Whether the client has already announced itself.
     """
 
+    disconnected: bool = field(init=False, default=False)
+    """
+    Whether the client's announcements have already been let to stop.
+    """
+
     def apply(self) -> bool:
-        if not self.announced and (
-            self.cycle_counter.completed_cycles >= self.ticks_until_first_heartbeat
+        completed_cycles = self.cycle_counter.completed_cycles
+        if (
+            not self.announced
+            and completed_cycles >= self.ticks_until_first_announcement
         ):
-            self.client_presence.receive_heartbeat(message=heartbeat_of(self.client))
+            [statechart_id] = self.client_presence.announced_statechart_ids
+            self.client_presence.receive_announcement(
+                announcement_message(statechart_id=statechart_id, peer=self.client)
+            )
             self.announced = True
-        return super().apply()
-
-
-@dataclass(kw_only=True)
-class FeedbackCountingSynchronizer(InputSynchronizer):
-    """
-    Records how much feedback was already published when a control cycle read its
-    inputs.
-    """
-
-    action_server: GoalQueueMimic | None = None
-    """
-    The action server whose published feedback is counted.
-    """
-
-    published_feedback_per_cycle: list[int] = field(default_factory=list)
-    """
-    Number of feedback messages published before each control cycle.
-    """
-
-    def apply(self) -> bool:
-        self.published_feedback_per_cycle.append(
-            len(self.action_server.feedback_messages)
-        )
+        if not self.disconnected and completed_cycles >= self.ticks_until_disconnect:
+            let_announcements_stop(self.client_presence)
+            self.disconnected = True
         return False
 
 
@@ -704,10 +666,10 @@ class MotionServerFixture:
     control_loop: ControlLoop
     client: Sender
     """
-    The client the heartbeats of :attr:`client_presence` come from.
+    The client whose goals the tests send.
     """
 
-    client_presence: HeartbeatPresence
+    client_presence: StatechartPresence
     command_publisher: RecordingCommandPublisher
     idle_input: RecordingInputSynchronizer
     control_input: RecordingInputSynchronizer
@@ -719,17 +681,17 @@ class MotionServerFixture:
 
     cycle_counter: CycleCounter
 
-    statechart_synchronizer: SynchronizerPublishingIntoList
+    statechart_synchronizer: TickedSynchronizerPublishingIntoList
     """
     Publishes the changes of the motion statechart of every goal.
     """
 
 
-def giskard_statechart_synchronizer() -> SynchronizerPublishingIntoList:
+def giskard_statechart_synchronizer() -> TickedSynchronizerPublishingIntoList:
     """
     :return: A synchronizer of Giskard's motion statecharts that publishes into a list.
     """
-    return SynchronizerPublishingIntoList(
+    return TickedSynchronizerPublishingIntoList(
         sender=Sender(node_name="giskard", process_id=0)
     )
 
@@ -758,17 +720,18 @@ def motion_server(init_background_node, tmp_path: Path) -> MotionServerFixture:
         executor=executor,
         action_server=action_server,
         outgoing_world_updates=outgoing_world_updates,
-        node_states_publisher=giskard_node_states_publisher(),
         statechart_synchronizer=statechart_synchronizer,
     )
     command_publisher = RecordingCommandPublisher(world=world)
     control_input = RecordingInputSynchronizer(world=world, executor=executor)
     cycle_counter = CycleCounter()
     client = Sender(node_name="watched_client", process_id=1)
-    client_presence = HeartbeatPresence(
-        node=background_node.get_node(), clock=SteppingClock()
+    client_presence = StatechartPresence(
+        node=background_node.get_node(),
+        peer=Sender(node_name="giskard", process_id=0),
+        topic_name=unique_topic(scenario="motion_server_presence"),
+        clock=SteppingClock(),
     )
-    client_presence.receive_heartbeat(message=heartbeat_of(client))
     client_watchdog = ClientWatchdog(presence=client_presence)
     control_loop = ControlLoop(
         executor=executor,
@@ -972,41 +935,6 @@ class TestGoalResult:
         result = json.loads(motion_server.action_server.sent_results[0].result)
         assert "error" not in result
 
-    def test_result_contains_the_final_states(
-        self, *, motion_server: MotionServerFixture
-    ) -> None:
-        """
-        The result reports the final life cycle and observation states of the goal.
-        """
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        result = json.loads(motion_server.action_server.sent_results[0].result)
-        reported = from_json(result[StatechartPayloadKey.NODE_STATES])
-        motion_statechart = motion_server.executor.statechart
-        assert (reported.life_cycle_values, reported.observation_values) == (
-            motion_statechart.life_cycle_state.data.tolist(),
-            motion_statechart.observation_state.data.tolist(),
-        )
-
-    def test_result_contains_the_last_observation_state(
-        self, *, motion_server: MotionServerFixture
-    ) -> None:
-        """
-        The result reports the observation every node took most recently.
-        """
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        result = json.loads(motion_server.action_server.sent_results[0].result)
-        motion_statechart = motion_server.executor.statechart
-        assert (
-            from_json(result[StatechartPayloadKey.NODE_STATES]).last_observation_values
-            == motion_statechart.last_observation_state.data.tolist()
-        )
-
 
 class TestStatesOfAFailedGoal:
     """
@@ -1026,7 +954,7 @@ class TestStatesOfAFailedGoal:
         motion_server.motion_server.run_idle_cycle()
 
         result = json.loads(motion_server.action_server.sent_results[-1].result)
-        assert StatechartPayloadKey.NODE_STATES not in result
+        assert MotionStatechartPayloadKey.STATECHART_POSITION not in result
 
 
 class TestCleanupAfterGoal:
@@ -1201,6 +1129,7 @@ class TestTrajectoryPlot:
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
+                client=motion_server.client,
             )
         ]
         motion_server.action_server.goal_json = create_goal_json(
@@ -1272,82 +1201,6 @@ class TestTrajectoryPlot:
         assert len(motion_server.action_server.sent_results) == 2
 
 
-class TestStateFeedback:
-    """
-    The client learns at which tick the states it is sent were taken.
-    """
-
-    def test_the_last_feedback_carries_the_tick_the_goal_ended_on(
-        self, *, motion_server: MotionServerFixture
-    ) -> None:
-        """
-        The states of the last feedback were taken at the tick the goal ended on.
-        """
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        last_feedback = feedback_data(motion_server.action_server.feedback_messages[-1])
-        assert (
-            from_json(last_feedback[StatechartPayloadKey.NODE_STATES]).tick_count
-            == motion_server.executor.tick_count
-        )
-
-
-class TestGoalStructureFeedback:
-    """
-    The client learns the structure of a motion statechart once per goal.
-
-    Serializing the structure is expensive, so it happens while the goal is compiled and
-    not from inside a control cycle, whose duration is budgeted.
-    """
-
-    def test_the_structure_is_published_before_the_first_control_cycle(
-        self, *, motion_server: MotionServerFixture
-    ):
-        watcher = FeedbackCountingSynchronizer(
-            world=motion_server.executor.context.world,
-            action_server=motion_server.action_server,
-        )
-        motion_server.control_loop.inputs.synchronizers = [watcher]
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        assert watcher.published_feedback_per_cycle[0] == 1
-        first_feedback = feedback_data(motion_server.action_server.feedback_messages[0])
-        assert StatechartPayloadKey.STATECHART in first_feedback
-
-    def test_the_structure_is_published_once_per_goal(
-        self, *, motion_server: MotionServerFixture
-    ):
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        structures = [
-            message
-            for message in motion_server.action_server.feedback_messages
-            if StatechartPayloadKey.STATECHART in feedback_data(message)
-        ]
-        assert len(structures) == 1
-
-    def test_every_goal_publishes_its_own_structure(
-        self, *, motion_server: MotionServerFixture
-    ):
-        motion_server.action_server.goal_json = create_goal_json()
-        motion_server.motion_server.run_idle_cycle()
-        motion_server.action_server.goal_json = create_goal_json()
-        motion_server.motion_server.run_idle_cycle()
-
-        goal_ids_with_structure = [
-            feedback_data(message)["goal_id"]
-            for message in motion_server.action_server.feedback_messages
-            if StatechartPayloadKey.STATECHART in feedback_data(message)
-        ]
-        assert goal_ids_with_structure == [0, 1]
-
-
 class TestStatechartStream:
     """
     The client follows the motion statechart on the statechart topic, so it is told how
@@ -1374,6 +1227,7 @@ class TestStatechartStream:
                 statechart=motion_server.executor.statechart,
                 tick_count=motion_server.executor.tick_count,
                 position=last_update.position,
+                ticking_framework=motion_server.statechart_synchronizer.ticking_framework,
             )
         )
 
@@ -1832,6 +1686,7 @@ class TestClientDisconnect:
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
+                client=motion_server.client,
             )
         ]
 
@@ -1847,19 +1702,20 @@ class TestClientDisconnect:
         self, *, motion_server: MotionServerFixture
     ):
         """
-        A client's first heartbeat can arrive after its goal was accepted, and that goal
-        still has to be stopped once the client is gone.
+        A client's first announcement can arrive after its goal was accepted, and that
+        goal still has to be stopped once the client is gone.
         """
         late_client = Sender(node_name="late_client", process_id=2)
         motion_server.action_server.goal_json = create_goal_json(
             seconds=100.0, client=late_client
         )
         motion_server.control_loop.inputs.synchronizers = [
-            CycleWatchingLateClientDisconnector(
+            CycleWatchingClientDisconnector(
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
                 client=late_client,
+                ticks_until_first_announcement=2,
             )
         ]
 
@@ -1881,6 +1737,7 @@ class TestClientDisconnect:
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
+                client=motion_server.client,
             )
         ]
 
@@ -1924,4 +1781,4 @@ class TestClientDisconnect:
 
         motion_server.motion_server.run_idle_cycle()
 
-        assert motion_server.client_presence.watched_client is None
+        assert motion_server.motion_server.client_watchdog.watched_goal is None

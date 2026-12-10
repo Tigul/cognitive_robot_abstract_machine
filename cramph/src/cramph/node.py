@@ -46,6 +46,7 @@ from cramph.exceptions import (
     UnsupportedConditionVariableError,
     NodeAlreadyBelongsToDifferentNodeError,
     NodeNotBuiltError,
+    NodeWithoutTickingFrameworkError,
     TerminalNodeInConditionError,
     TerminalNodeTickedByAFrameworkError,
     UnknownConditionVariableError,
@@ -945,6 +946,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     """
     The framework that ticks this node, None if every framework that reads it builds
     it. Any other framework reads it as a stand-in, see :class:`ReadingFramework`.
+    A node whose class names none takes the framework of its parent when it joins a
+    statechart, see :attr:`~cramph.statechart.Statechart.ticking_framework`.
     """
 
     _statechart: Statechart = field(init=False, default=None)
@@ -997,6 +1000,13 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     """
     The context :meth:`set_up` last ran in, which it does once per context, on the
     first :meth:`build` in it.
+    """
+    _written_variables_set_from_elsewhere: sm.Vector | None = field(
+        init=False, repr=False, default=None
+    )
+    """
+    :attr:`written_variables`, registered by :meth:`set_up_ticked_elsewhere`, through
+    which :meth:`take_over_written_variable_values` sets them.
     """
     _observation_expression: Scalar = field(init=False, repr=False)
     """The parameter is set after build() using its NodeArtifacts."""
@@ -1293,6 +1303,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         self._name_owners_on(stand_in=stand_in)
         stand_in.plot_specifications = deepcopy(self.plot_specifications)
         stand_in.parent_node_index = self.parent_node_index
+        stand_in.variables_written_by_node = self.written_variables
         return {
             **DataclassJSONSerializer.to_json(instance=stand_in, **kwargs),
             **identification,
@@ -1323,8 +1334,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
 
     def _name_owners_on(self, *, stand_in: StatechartNode) -> None:
         """
-        Names the frameworks owning this node on `stand_in`, a node standing in for it,
-        so that it is ticked and changed by the same frameworks.
+        Names the framework ticking this node on `stand_in`, a node standing in for it,
+        so that the same framework ticks it and changes its children.
 
         :param stand_in: The node standing in for this one.
         """
@@ -1703,6 +1714,41 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         return self.context.world
 
     @classproperty
+    def is_ticked_by_every_framework(cls) -> bool:
+        """
+        :return: Whether every framework reading a node of this class ticks it, so that
+            it never takes the :attr:`ticking_framework` of its parent.
+        """
+        return False
+
+    @classproperty
+    def inherits_ticking_framework(cls) -> bool:
+        """
+        :return: Whether a node of this class naming no :attr:`ticking_framework` ticks
+            with its parent. A node of a class that does not names its framework where
+            it is added, since otherwise a framework compiling it cannot tell whether it
+            ticks the node.
+        """
+        return True
+
+    def is_ticked_by(self, *, framework: Framework | None) -> bool:
+        """
+        :param framework: The framework ticking a copy of the statechart, None if that
+            copy ticks every node.
+        :return: Whether that copy ticks this node rather than taking its states over
+            from the copy of :attr:`ticking_framework`.
+        :raises NodeWithoutTickingFrameworkError: If `framework` is given and this node
+            names none.
+        """
+        if framework is None or self.is_ticked_by_every_framework:
+            return True
+        if self.ticking_framework is None:
+            raise NodeWithoutTickingFrameworkError(
+                node_name=self.name, framework=framework
+            )
+        return self.ticking_framework == framework
+
+    @classproperty
     def required_context_extensions(cls) -> tuple[type[ContextExtension], ...]:
         """
         :return: The types of the context extensions a node of this class reads once
@@ -1753,6 +1799,49 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         here, such as float variables, because :meth:`build` may run more than once.
         """
         return None
+
+    @property
+    def written_variables(self) -> list[FloatVariable]:
+        """
+        The float variables this node sets in :attr:`context` that nodes of other
+        frameworks may read, such as a goal it measures. The copy ticking this node
+        publishes their values with its state, see :meth:`set_up_ticked_elsewhere`.
+        """
+        return []
+
+    @property
+    def written_variable_values(self) -> list[float]:
+        """
+        :return: The current value of each of :attr:`written_variables`, in order.
+        """
+        return [float(variable.resolve()) for variable in self.written_variables]
+
+    def set_up_ticked_elsewhere(self) -> None:
+        """
+        Called once, when a statechart whose framework does not tick this node compiles
+        it, in place of :meth:`build`: registers :attr:`written_variables` in
+        :attr:`context`, so that the nodes this framework ticks can read them.
+        """
+        written_variables = self.written_variables
+        if not written_variables:
+            return
+        self._written_variables_set_from_elsewhere = sm.Vector(data=written_variables)
+        self.context.float_variable_data.register_expression(
+            expression=self._written_variables_set_from_elsewhere
+        )
+
+    def take_over_written_variable_values(self, *, values: list[float]) -> None:
+        """
+        Sets :attr:`written_variables` to the values the copy ticking this node
+        published, see :meth:`set_up_ticked_elsewhere`.
+
+        :param values: The value of each of :attr:`written_variables`, in order.
+        """
+        if not values:
+            return
+        self.context.float_variable_data.set_value(
+            expression=self._written_variables_set_from_elsewhere, value=values
+        )
 
     def build(self) -> NodeArtifacts:
         """
@@ -2511,7 +2600,28 @@ class FailsOnObservingFalse(StatechartNode):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class StructureCopyNode(EndedByOwner, StatechartNode):
+class StandIn(StatechartNode):
+    """
+    A node read in place of a node whose class the reader does not import, see
+    :class:`ReadingFramework`.
+    """
+
+    variables_written_by_node: list[FloatVariable] = field(default_factory=list)
+    """
+    The :attr:`~StatechartNode.written_variables` of the node this one stands in for.
+    """
+
+    @property
+    def written_variables(self) -> list[FloatVariable]:
+        """
+        :attr:`variables_written_by_node`, see
+        :attr:`~StatechartNode.written_variables`.
+        """
+        return self.variables_written_by_node
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class StructureCopyNode(StandIn, EndedByOwner, StatechartNode):
     """
     Stands in for a node in a structure copy, see
     :meth:`~cramph.statechart.Statechart.create_structure_copy`.
@@ -2575,12 +2685,13 @@ class ReadingFramework(SerializationKeywordArgument):
     """
     The framework a document of nodes is read by. It builds the nodes it ticks, and
     reads a stand-in for every node another framework ticks, without importing the
-    class of that node. A reader naming no framework builds every node.
+    class of that node. A document read without one builds every node.
     """
 
-    reader: Framework
+    reader: Framework | None
     """
-    The framework that reads the document.
+    The framework that reads the document; ``None`` for a reader that ticks no node,
+    such as an inspector, which reads a stand-in for every node a framework ticks.
     """
 
     @classmethod
@@ -2591,7 +2702,7 @@ class ReadingFramework(SerializationKeywordArgument):
         :param ticking_framework: The framework that ticks a node.
         :param from_json_kwargs: The keyword arguments of a ``from_json`` call.
         :return: Whether the framework reading the document ticks that node, which a
-            reader naming no framework does for every node.
+            document read without a :class:`ReadingFramework` does for every node.
         """
         reading_framework = from_json_kwargs.get(cls._keyword())
         return (
@@ -2632,12 +2743,6 @@ class CompositeNode(StatechartNode):
     The children of this node.
     """
 
-    structuring_framework: Framework | None = None
-    """
-    The framework that may change the children of this node, None to leave it to the
-    framework that ticks it, see :attr:`structure_owner`.
-    """
-
     plot_specifications: NodePlotSpec = plot_specification_field(
         NodePlotSpec.create_composite_node_style
     )
@@ -2648,17 +2753,6 @@ class CompositeNode(StatechartNode):
         :return: The children of this node, which is what :attr:`nodes` holds.
         """
         return list(self.nodes)
-
-    @property
-    def structure_owner(self) -> Framework | None:
-        """
-        The framework that may change the children of this node once it joined a
-        statechart: :attr:`structuring_framework`, or else the
-        :attr:`ticking_framework`. None if every framework may.
-        """
-        if self.structuring_framework is not None:
-            return self.structuring_framework
-        return self.ticking_framework
 
     def set_children(self, *, children: list[StatechartNode]) -> None:
         """
@@ -2671,36 +2765,45 @@ class CompositeNode(StatechartNode):
 
         :param children: The nodes to hold as children.
         :raises ChildrenOwnedByAnotherFrameworkError: If another framework than the one
-            running the statechart owns the children of this node, see
+            running the statechart ticks this node, see
             :meth:`check_may_change_children`.
         """
         self.check_may_change_children()
         self._hold_children(children=children)
 
+    @property
+    def may_change_children(self) -> bool:
+        """
+        Whether the framework running the statechart may change the children of this
+        node: its :attr:`ticking_framework` may, every framework may before the
+        statechart :attr:`~cramph.statechart.Statechart.is_shared`, and for a node that
+        joined in the open :meth:`~cramph.statechart.Statechart.modify` block.
+        """
+        if (
+            self.ticking_framework is None
+            or not self.belongs_to_statechart()
+            or not self.statechart.is_shared
+        ):
+            return True
+        framework = self.statechart.context.framework
+        if framework is None or self.ticking_framework == framework:
+            return True
+        return self.statechart.structure_change_recorder.has_joined_since_latest_block(
+            node=self
+        )
+
     def check_may_change_children(self) -> None:
         """
-        A node that joins its statechart takes its children from whoever adds it, so
-        only a node that joined before the open
-        :meth:`~cramph.statechart.Statechart.modify` block is checked.
-
-        :raises ChildrenOwnedByAnotherFrameworkError: If the statechart this node
-            belongs to runs in a framework that does not own its children, see
-            :attr:`structure_owner`.
+        :raises ChildrenOwnedByAnotherFrameworkError: If the framework running the
+            statechart of this node may not change its children, see
+            :attr:`may_change_children`.
         """
-        structure_owner = self.structure_owner
-        if structure_owner is None or not self.belongs_to_statechart():
-            return
-        framework = self.statechart.context.framework
-        if framework is None or structure_owner == framework:
-            return
-        if self.statechart.structure_change_recorder.has_joined_since_latest_block(
-            node=self
-        ):
+        if self.may_change_children:
             return
         raise ChildrenOwnedByAnotherFrameworkError(
             node_name=self.name,
-            structure_owner=structure_owner,
-            framework=framework,
+            ticking_framework=self.ticking_framework,
+            framework=self.statechart.context.framework,
         )
 
     def _hold_children(self, *, children: list[StatechartNode]) -> None:
@@ -2752,7 +2855,7 @@ class CompositeNode(StatechartNode):
 
         :param child: One of :attr:`nodes`.
         :raises ChildrenOwnedByAnotherFrameworkError: If another framework than the one
-            running the statechart owns the children of this node, see
+            running the statechart ticks this node, see
             :meth:`check_may_change_children`.
         """
         self.check_may_change_children()
@@ -2778,14 +2881,6 @@ class CompositeNode(StatechartNode):
             holds them all, and compiles it without them once it is expanded.
         """
         return ()
-
-    def _name_owners_on(self, *, stand_in: StatechartNode) -> None:
-        """
-        Names the :attr:`structuring_framework` too, see
-        :meth:`StatechartNode._name_owners_on`.
-        """
-        super()._name_owners_on(stand_in=stand_in)
-        stand_in.structuring_framework = self.structuring_framework
 
     @classproperty
     def stand_in_type(cls) -> type[StructureCopyCompositeNode]:
@@ -2999,7 +3094,7 @@ class CompositeNode(StatechartNode):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class StructureCopyCompositeNode(EndedByOwner, CompositeNode):
+class StructureCopyCompositeNode(StandIn, EndedByOwner, CompositeNode):
     """
     Stands in for a composite node in a structure copy, see
     :meth:`~cramph.statechart.Statechart.create_structure_copy`.
@@ -3105,19 +3200,28 @@ class TerminalNode(EndedByOwner, StatechartNode, ABC):
 
     No transition can happen afterwards, so conditions may not reference such a node.
     Every framework builds and ticks terminal nodes, so they name no
-    :attr:`ticking_framework`.
+    :attr:`ticking_framework`, unless their class says otherwise, see
+    :attr:`is_ticked_by_every_framework`.
     """
 
     def __post_init__(self) -> None:
         """
         :raises TerminalNodeTickedByAFrameworkError: If this node names a
-            :attr:`ticking_framework`.
+            :attr:`ticking_framework` although every framework ticks it.
         """
         super().__post_init__()
-        if self.ticking_framework is not None:
+        if self.is_ticked_by_every_framework and self.ticking_framework is not None:
             raise TerminalNodeTickedByAFrameworkError(
                 node_name=self.name, ticking_framework=self.ticking_framework
             )
+
+    @classproperty
+    def is_ticked_by_every_framework(cls) -> bool:
+        """
+        Every framework ends its statechart through a terminal node, see
+        :attr:`StatechartNode.is_ticked_by_every_framework`.
+        """
+        return True
 
     @staticmethod
     def _observing_true_or_succeeded(*, node: StatechartNode) -> Scalar:

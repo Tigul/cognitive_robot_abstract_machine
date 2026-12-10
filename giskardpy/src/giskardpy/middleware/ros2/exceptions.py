@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
+from uuid import UUID
 
 from giskardpy.exceptions import (
     GiskardException,
@@ -195,6 +196,36 @@ class ClientDisconnectedError(InterruptedExecutionException):
 
     def suggest_correction(self) -> str:
         return "Restart the client and send the goal again."
+
+
+@dataclass(kw_only=True)
+class PeerLeftStatechartError(InterruptedExecutionException):
+    """
+    Raised when peers that announced that they run a statechart with this client stopped
+    announcing it, so the nodes they tick never change again.
+    """
+
+    statechart_id: UUID
+    """
+    The statechart the peers left.
+    """
+
+    peers: list[Sender]
+    """
+    The peers that left.
+    """
+
+    def error_message(self) -> str:
+        names = ", ".join(
+            f"'{peer.node_name}' (process {peer.process_id})" for peer in self.peers
+        )
+        return f"The peers {names} stopped running statechart {self.statechart_id}."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check whether the processes of these peers died or are too busy to announce "
+            "themselves, then run the statechart again."
+        )
 
 
 @dataclass(kw_only=True)
@@ -481,33 +512,6 @@ class UnserializableGoalError(ExecutionException):
 
 
 @dataclass(kw_only=True)
-class StatechartOutOfStepError(ExecutionException):
-    """
-    Raised when a client sends a child for a statechart that holds other nodes than the
-    client's copy of it.
-    """
-
-    node_count: int
-    """
-    How many nodes the running statechart holds.
-    """
-
-    first_sent_node_index: int
-    """
-    The index the client gave the first node it sent.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"The client sent nodes from index {self.first_sent_node_index} on, but the "
-            f"running statechart holds {self.node_count}."
-        )
-
-    def suggest_correction(self) -> str:
-        return "Send children only for the goal the client's statechart was sent as."
-
-
-@dataclass(kw_only=True)
 class StatechartNotEndedByResultError(ExecutionException):
     """
     Raised when the result of a goal that succeeded leaves the client's statechart in a
@@ -544,3 +548,46 @@ class MotionServerThreadStillRunningError(GiskardException):
 
     def suggest_correction(self) -> str:
         return "Check whether a goal is stuck or the idle loop is blocked."
+
+
+@dataclass(kw_only=True)
+class GiskardDidNotTakeOverStatechartError(InterruptedExecutionException):
+    """
+    Raised when no update of Giskard's copy of a statechart handed over to it arrived in
+    time, so the nodes the client ticks would change a statechart nobody follows.
+    """
+
+    timeout: timedelta
+    """
+    The time that was spent waiting.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Giskard published no update of the statechart handed over to it within "
+            f"{self.timeout.total_seconds()}s."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that Giskard and this client are connected to the statechart update "
+            "topic, and that Giskard compiles the goal without waiting for world "
+            "updates that never arrive."
+        )
+
+
+@dataclass(kw_only=True)
+class PeerContextWithoutFrameworkError(SetupException):
+    """
+    Raised when a client that ticks its own nodes of a statechart is given a context
+    that names no framework, so it cannot tell its nodes from Giskard's.
+    """
+
+    def error_message(self) -> str:
+        return "The context of a client ticking its own nodes names no framework."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Set the framework of the context to the one whose nodes the client ticks, "
+            "such as Framework.CORAPLEX."
+        )

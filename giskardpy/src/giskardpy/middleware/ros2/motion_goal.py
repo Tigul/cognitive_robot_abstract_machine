@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from uuid import UUID
 from typing_extensions import Self, Any
 
 
 from krrood.adapters.json_serializer import SubclassJSONSerializer, from_json, to_json
 from krrood_synchronization.messages import Sender, StreamPosition
 
-from cramph.statechart import Statechart
+from cramph.statechart import Statechart, StatechartJSONKey
 
 # %% the payload of a motion goal
 
@@ -40,6 +41,12 @@ class MotionGoalPayloadKey(StrEnum):
     DEBUG_OUTPUT = "debug_output"
     """
     What Giskard produces to debug the goal.
+    """
+
+    STATECHART_POSITION = "statechart_position"
+    """
+    How far the stream of the client's copy of the statechart the motion statechart
+    covers.
     """
 
 
@@ -102,6 +109,13 @@ class MotionGoal(SubclassJSONSerializer):
     What Giskard produces to debug this goal.
     """
 
+    statechart_position: StreamPosition | None = None
+    """
+    The position in the stream of the client's copy of the statechart up to which the
+    motion statechart holds the client's changes, so that Giskard applies none of them
+    again; ``None`` when the client publishes no changes of its own.
+    """
+
     @classmethod
     def from_motion_statechart(
         cls,
@@ -110,6 +124,7 @@ class MotionGoal(SubclassJSONSerializer):
         client: Sender,
         required_position: StreamPosition | None = None,
         debug_output: DebugOutput = DebugOutput(),
+        statechart_position: StreamPosition | None = None,
     ) -> MotionGoal:
         """
         Build the goal that asks for the given motion statechart.
@@ -119,6 +134,7 @@ class MotionGoal(SubclassJSONSerializer):
             client=client,
             required_position=required_position,
             debug_output=debug_output,
+            statechart_position=statechart_position,
         )
 
     def to_json(self, **kwargs) -> dict[str, Any]:
@@ -136,6 +152,11 @@ class MotionGoal(SubclassJSONSerializer):
                 else to_json(self.required_position, **kwargs)
             ),
             MotionGoalPayloadKey.DEBUG_OUTPUT: to_json(self.debug_output),
+            MotionGoalPayloadKey.STATECHART_POSITION: (
+                None
+                if self.statechart_position is None
+                else to_json(self.statechart_position, **kwargs)
+            ),
         }
 
     @classmethod
@@ -143,10 +164,12 @@ class MotionGoal(SubclassJSONSerializer):
         """
         Rebuild a goal from what a client sent.
 
-        A client that sends no :attr:`debug_output` gets the default one.
+        A client that sends no :attr:`debug_output` gets the default one, and one that
+        sends no :attr:`statechart_position` publishes no changes of its own.
         """
         required_position = data.get(MotionGoalPayloadKey.REQUIRED_POSITION)
         debug_output = data.get(MotionGoalPayloadKey.DEBUG_OUTPUT)
+        statechart_position = data.get(MotionGoalPayloadKey.STATECHART_POSITION)
         return cls(
             motion_statechart_json_data=data[MotionGoalPayloadKey.MOTION_STATECHART],
             client=from_json(data[MotionGoalPayloadKey.CLIENT]),
@@ -156,6 +179,18 @@ class MotionGoal(SubclassJSONSerializer):
             debug_output=(
                 DebugOutput() if debug_output is None else from_json(debug_output)
             ),
+            statechart_position=(
+                None if statechart_position is None else from_json(statechart_position)
+            ),
+        )
+
+    @property
+    def statechart_id(self) -> UUID:
+        """
+        The id of the motion statechart, read without parsing it.
+        """
+        return from_json(
+            self.motion_statechart_json_data[StatechartJSONKey.STATECHART_ID]
         )
 
     def parse_motion_statechart(self, **kwargs: Any) -> Statechart:

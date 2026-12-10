@@ -16,7 +16,8 @@ import pytest
 from cramph.executor import NoPacing
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.command_publishing import CommandPublisher
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
+from cramph.ros.statechart_presence import StatechartPresence
+from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from giskardpy.middleware.ros2.exceptions import (
     GiskardWorldUpdateNotReceivedError,
@@ -52,10 +53,7 @@ from giskardpy.motion_control import MotionControl
 from cramph.context import StatechartContext
 from cramph.executor import StatechartExecutor
 
-from .test_motion_server import (
-    giskard_node_states_publisher,
-    giskard_statechart_synchronizer,
-)
+from .test_motion_server import giskard_statechart_synchronizer
 
 # %% mimics of the synchronizers
 
@@ -512,7 +510,10 @@ def control_loop(init_background_node) -> ControlLoopFixture:
             executor=executor,
             action_server=action_server,
             client_watchdog=ClientWatchdog(
-                presence=HeartbeatPresence(node=background_node.get_node())
+                presence=StatechartPresence(
+                    node=background_node.get_node(),
+                    peer=Sender(node_name="giskard", process_id=0),
+                )
             ),
             feedback_publisher=ActionFeedbackPublisher(
                 executor=executor,
@@ -520,7 +521,6 @@ def control_loop(init_background_node) -> ControlLoopFixture:
                 outgoing_world_updates=OutgoingWorldUpdates(
                     world_synchronizer=controlled_synchronizer
                 ),
-                node_states_publisher=giskard_node_states_publisher(),
                 statechart_synchronizer=giskard_statechart_synchronizer(),
             ),
             inputs=WorldStateInputs(world=controlled_world),
@@ -659,7 +659,10 @@ def local_control_loop(init_background_node) -> ControlLoop:
         executor=executor,
         action_server=action_server,
         client_watchdog=ClientWatchdog(
-            presence=HeartbeatPresence(node=background_node.get_node())
+            presence=StatechartPresence(
+                node=background_node.get_node(),
+                peer=Sender(node_name="giskard", process_id=0),
+            )
         ),
         feedback_publisher=ActionFeedbackPublisher(
             executor=executor,
@@ -667,7 +670,6 @@ def local_control_loop(init_background_node) -> ControlLoop:
             outgoing_world_updates=OutgoingWorldUpdates(
                 world_synchronizer=PublishingSynchronizerMimic()
             ),
-            node_states_publisher=giskard_node_states_publisher(),
             statechart_synchronizer=giskard_statechart_synchronizer(),
         ),
         inputs=WorldStateInputs(world=world),

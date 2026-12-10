@@ -489,6 +489,30 @@ def test_the_chosen_children_reach_the_receiver(
     ]
 
 
+def test_the_receiver_learns_that_a_node_ran_out_of_children(
+    statechart_executor: StatechartExecutor,
+) -> None:
+    """
+    Giving up changes no children, but the receiver's node has to fail all the same.
+    """
+    statechart_executor.context.add_extension(
+        extension=ChildChooserAccess(choosers=[ChooserAnsweringInTurn(children=[])])
+    )
+    statechart = Statechart(context=statechart_executor.context)
+    choosing_node = CompositeNodeChoosingItsChild(name="choosing")
+    statechart.add_node(node=choosing_node)
+    statechart_executor.compile(statechart=statechart)
+    for _ in range(3):
+        statechart_executor.tick()
+
+    receiver = replay(
+        blocks=statechart.structure_change_recorder.change_blocks,
+        receiver=empty_statechart(),
+    )
+
+    assert receiver.get_node_by_index(index=choosing_node.index).ran_out_of_children
+
+
 # %% structure copies
 
 

@@ -105,6 +105,19 @@ run needs on top: `WorldStateTrajectoryRecording` records the motion, `RosNodeAc
 nodes a ROS2 node, and `DebugExpressionPublishing` shows debug expressions in RViz. Extensions
 are called in the order they are listed, so list the recording after `MotionControl`.
 
+## Running a motion statechart on a Giskard server
+
+A `GiskardClientExecutor` hands its statechart to a Giskard server over the
+`/giskard/command` action instead of ticking it. Giskard reads the nodes of giskardpy and
+keeps a stand-in for every other node, ticks only its own nodes, and publishes their states
+and its changes on the statechart topic, see the
+[cramph documentation](https://cram2.github.io/cognitive_robot_abstract_machine/cramph/statecharts.html).
+The client follows them there. The action's feedback and result only say how far Giskard
+published its world and statechart changes, so the client knows what to wait for before it
+returns. A `GiskardPeerExecutor`, which coraplex's real-robot executor uses, also ticks the
+nodes of its own framework while Giskard runs the motion nodes. Each peer announces that it
+runs the statechart; one that stops announcing ends the run on the other.
+
 ## Benefits
 
 - **Constraint-Based**: The constraints of all currently active tasks influence the motion, ensuring the robot satisfies all requirements simultaneously (e.g., "reach for the cup while keeping the arm away from the table").

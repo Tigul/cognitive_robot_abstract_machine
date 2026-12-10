@@ -122,6 +122,16 @@ class GiskardActionClient:
                 f"Waiting for {self.action_name} server..."
             )
 
+    def cancel_running_goal(self) -> None:
+        """
+        Ask the server to cancel the goal sent last, if it accepted it and has not
+        answered it yet; a goal it accepts later is canceled on acceptance.
+        """
+        with self._current_goal_lock:
+            self._current_goal_id = None
+            if self._goal_handle is not None:
+                self._goal_handle.cancel_goal_async()
+
     def close(self) -> None:
         """
         Withdraw the action client from the ROS graph, so that its node can be
@@ -199,6 +209,22 @@ class GiskardActionClient:
             :meth:`_receive_feedback`.
         :return: The result of the goal, see :meth:`get_result`.
         :raises ActionClientClosedError: If the client was closed.
+        :raises GoalRequestNotAnsweredError: See :meth:`start_goal`.
+        """
+        self.start_goal(goal=goal, feedback_callback=feedback_callback)
+        return get_event_loop().run_until_complete(self.get_result())
+
+    def start_goal(
+        self, *, goal: Any, feedback_callback: Callable[[Any], None] | None = None
+    ) -> None:
+        """
+        Send `goal` and wait until a server accepted or rejected it; its result arrives
+        in :attr:`result`.
+
+        :param goal: The goal to send.
+        :param feedback_callback: Receives every feedback of the goal, see
+            :meth:`_receive_feedback`.
+        :raises ActionClientClosedError: If the client was closed.
         :raises GoalRequestNotAnsweredError: If no server accepts or rejects the goal
             within :attr:`goal_response_timeout`. The goal is given up, so a server that
             accepts it later has it canceled.
@@ -217,7 +243,6 @@ class GiskardActionClient:
             raise GoalRequestNotAnsweredError(
                 action_name=self.action_name, timeout=self.goal_response_timeout
             )
-        return get_event_loop().run_until_complete(self.get_result())
 
     async def get_result(self):
         """
@@ -231,13 +256,17 @@ class GiskardActionClient:
         :raises UnexpectedGoalStatusError: If the goal ended in a status a finished goal
             cannot have.
         :raises Exception: The error the feedback callback of the goal raised, see
-            :meth:`_receive_feedback`.
+            :meth:`_receive_feedback`, unless the goal aborted, whose error tells more
+            and is raised by the caller, see :attr:`feedback_error`.
         """
         goal_id = self._current_goal_id
         await wait_until_not_none(lambda: self.result)
         result = self.result
         self.result = None
-        if self._feedback_error is not None:
+        if (
+            self._feedback_error is not None
+            and result.status != GoalStatus.STATUS_ABORTED
+        ):
             raise self._feedback_error
         match result.status:
             case GoalStatus.STATUS_ABORTED | GoalStatus.STATUS_SUCCEEDED:
@@ -250,6 +279,14 @@ class GiskardActionClient:
                 raise UnexpectedGoalStatusError(
                     action_name=self.action_name, status=result.status
                 )
+
+    @property
+    def feedback_error(self) -> Exception | None:
+        """
+        The first error the feedback callback of the goal sent last raised, None if it
+        raised none.
+        """
+        return self._feedback_error
 
     @staticmethod
     def create_abort_exception(*, result: Any, **kwargs: Any) -> Exception:

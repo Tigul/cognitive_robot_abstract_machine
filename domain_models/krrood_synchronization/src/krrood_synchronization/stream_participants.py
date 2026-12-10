@@ -9,6 +9,7 @@ import threading
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from uuid import UUID
 
 from typing_extensions import Callable, Iterator
 
@@ -189,6 +190,15 @@ class StreamReceiver:
             first_sequence_number=last_received + 1,
             last_sequence_number=position.sequence_number - 1,
         )
+
+    @property
+    def publishers_heard_from(self) -> list[MessageOrigin]:
+        """
+        Every publisher a message of which arrived, see :meth:`record_received`, in the
+        order they were first heard from.
+        """
+        with self._reception_lock:
+            return list(self._received_sequence_numbers)
 
     def record_applied(self, *, position: StreamPosition) -> None:
         """
@@ -387,6 +397,13 @@ class HeldBackMessages:
     position.
     """
 
+    waits_for_unkept_models: bool = True
+    """
+    Whether a message waits for the positions it requires of models none of
+    :attr:`participants` keeps a copy of, which it never catches up with; a process
+    observing a model without the models it builds on releases messages without them.
+    """
+
     _messages: list[ReceivedMessage] = field(
         default_factory=list, init=False, repr=False
     )
@@ -432,4 +449,15 @@ class HeldBackMessages:
                 for participant in self.participants
             )
             for position in positions
+            if self.waits_for_unkept_models
+            or self._is_kept(model_id=position.origin.model_id)
+        )
+
+    def _is_kept(self, *, model_id: UUID) -> bool:
+        """
+        :return: Whether one of :attr:`participants` keeps a copy of the model
+            `model_id`.
+        """
+        return any(
+            participant.origin.model_id == model_id for participant in self.participants
         )
