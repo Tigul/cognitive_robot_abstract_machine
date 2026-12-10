@@ -29,6 +29,7 @@ from cramph.ros.statechart_topic import (
 )
 from cramph.statechart import Statechart
 from krrood.adapters.json_serializer import to_json
+from krrood_synchronization.exceptions import DivergedFromPublisherError
 from krrood_synchronization.messages import Sender, StreamPosition
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler, GoalOutcome
@@ -118,6 +119,12 @@ class ServerRunningTheGoalOnTheTopic:
     The time between two ticks of the server.
     """
 
+    adds_a_node_the_client_lacks: bool = False
+    """
+    Whether the server adds a node to its copy outside a change block, so the states it
+    publishes name a node the client cannot apply them to.
+    """
+
     topic: StatechartTopic = field(init=False)
     """
     The connection the changes are published through.
@@ -156,6 +163,8 @@ class ServerRunningTheGoalOnTheTopic:
             context=StatechartContext(world=World(), framework=self.framework),
             **reading_kwargs,
         )
+        if self.adds_a_node_the_client_lacks:
+            running.add_node(node=CountTicks(name="unknown to the client", ticks=1))
         synchronizer = TickedStatechartSynchronizerOnTopic(
             sender=Sender(node_name="running_giskard", process_id=0), topic=self.topic
         )
@@ -446,6 +455,22 @@ def test_a_client_whose_copy_does_not_catch_up_reports_it(
     )
 
     with pytest.raises(GiskardStatechartUpdateNotReceivedError):
+        executor_with_an_ending_statechart.execute()
+    server.close()
+
+
+def test_a_copy_that_diverged_from_giskard_fails_a_succeeded_goal_with_the_divergence(
+    giskard_command_server: ActionServerHandler,
+    executor_with_an_ending_statechart: GiskardClientExecutor,
+) -> None:
+    """
+    An update that arrived but could not be applied is not one that did not arrive.
+    """
+    server = ServerRunningTheGoalOnTheTopic(
+        action_server=giskard_command_server, adds_a_node_the_client_lacks=True
+    )
+
+    with pytest.raises(DivergedFromPublisherError):
         executor_with_an_ending_statechart.execute()
     server.close()
 

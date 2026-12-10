@@ -238,6 +238,8 @@ class RemoteGiskardExecutor(Executor, ABC):
         :raises Exception: The exception that made Giskard abort the goal, see
             :meth:`GiskardActionClient.create_abort_exception`, caused by the error the
             feedback callback raised, if it raised one.
+        :raises DivergedFromPublisherError: If a change Giskard published to the
+            statechart of a goal that succeeded could not be applied to it.
         :raises GiskardStatechartUpdateNotReceivedError: If the statechart of a goal
             that succeeded does not catch up within :attr:`statechart_update_timeout`.
         """
@@ -254,12 +256,14 @@ class RemoteGiskardExecutor(Executor, ABC):
             ) from self._client.feedback_error
         self.world_updates.wait_for_the_changes_of_a_goal(result=result_json)
         if not self._wait_for_statechart_update(position=position):
+            divergence = self.statechart_synchronizer.divergence_from(
+                publisher=position.origin
+            )
+            if divergence is not None:
+                raise divergence
             raise GiskardStatechartUpdateNotReceivedError(
                 awaited_sequence_number=position.sequence_number,
                 timeout=self.statechart_update_timeout,
-                divergence=self.statechart_synchronizer.divergence_from(
-                    publisher=position.origin
-                ),
             )
 
     def _check_statechart_ended(self) -> None:
