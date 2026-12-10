@@ -15,7 +15,7 @@ import numpy as np
 from typing_extensions import Self
 
 import krrood.symbolic_math.symbolic_math as sm
-from giskardpy.ticked_node import GiskardTickedNode, GiskardTickedTerminalNode
+from giskardpy.ticked_node import GiskardTickedNode, GiskardTickedEnd
 from giskardpy.motion_statechart.binding_policy import GoalBindingPolicy
 from giskardpy.motion_statechart.forward_kinematics_binding import (
     ForwardKinematicsBinding,
@@ -532,7 +532,7 @@ class BindsGoalReferenceFrame(GiskardTickedNode, HasGoalBindingPolicyParameter, 
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class EndMotion(GiskardTickedTerminalNode, EndStatechart):
+class EndMotion(GiskardTickedEnd):
     """
     Ends the motion once the world has settled.
     """

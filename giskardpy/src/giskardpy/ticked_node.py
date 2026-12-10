@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from krrood.patterns.classproperty import classproperty
 
 from cramph.data_types import Framework
-from cramph.node import StatechartNode, TerminalNode
+from cramph.node import CancelStatechart, EndStatechart, StatechartNode, TerminalNode
+from cramph.plotters.plot_specs import NodePlotSpec, plot_specification_field
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -44,3 +45,33 @@ class GiskardTickedTerminalNode(GiskardTickedNode, TerminalNode):
         :attr:`~cramph.node.StatechartNode.is_ticked_by_every_framework`.
         """
         return False
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class GiskardTickedEnd(GiskardTickedTerminalNode, EndStatechart):
+    """
+    An end of the statechart that Giskard alone ticks.
+    """
+
+    plot_specifications: NodePlotSpec = plot_specification_field(
+        NodePlotSpec.create_end_style
+    )
+    """
+    The style of :class:`~cramph.node.EndStatechart`, which
+    :class:`GiskardTickedNode`, listed first, would reset.
+    """
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class GiskardTickedCancel(GiskardTickedTerminalNode, CancelStatechart):
+    """
+    A cancel of the statechart that Giskard alone ticks.
+    """
+
+    plot_specifications: NodePlotSpec = plot_specification_field(
+        NodePlotSpec.create_cancel_style
+    )
+    """
+    The style of :class:`~cramph.node.CancelStatechart`, which
+    :class:`GiskardTickedNode`, listed first, would reset.
+    """

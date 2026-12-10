@@ -4,7 +4,7 @@ Monitors watching a two-finger gripper keep an object between its fingertips.
 
 from __future__ import annotations
 
-from giskardpy.ticked_node import GiskardTickedTerminalNode
+from giskardpy.ticked_node import GiskardTickedCancel
 
 from dataclasses import dataclass, field
 
@@ -195,7 +195,7 @@ class HoldingObject(MotionStatechartNode, SucceedsOnObservingTrue):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class CancelBecauseObjectNotHeld(GiskardTickedTerminalNode, CancelStatechart):
+class CancelBecauseObjectNotHeld(GiskardTickedCancel):
     """
     Cancels the motion by raising an error naming the gripper that does not hold its
     object.
