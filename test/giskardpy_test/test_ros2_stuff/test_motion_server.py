@@ -2,11 +2,7 @@
 Tests of the goal life cycle of :class:`MotionServer`.
 """
 
-from cramph.reported_statechart import (
-    NodeStatesPublisher,
-    ReportedNodeStates,
-    StatechartPayloadKey,
-)
+from cramph.reported_statechart import ReportedNodeStates
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -250,13 +246,6 @@ class WorldUpdatesMimic:
     @property
     def has_pending_model_change(self) -> bool:
         return self.pending_model_change
-
-
-def giskard_node_states_publisher() -> NodeStatesPublisher:
-    """
-    :return: A publisher of the node states the feedback and the result of a goal report.
-    """
-    return NodeStatesPublisher(sender=Sender(node_name="giskard", process_id=0))
 
 
 @dataclass(kw_only=True)
@@ -514,30 +503,6 @@ class CycleWatchingClientDisconnector(InputSynchronizer):
         return False
 
 
-@dataclass(kw_only=True)
-class FeedbackCountingSynchronizer(InputSynchronizer):
-    """
-    Records how much feedback was already published when a control cycle read its
-    inputs.
-    """
-
-    action_server: GoalQueueMimic | None = None
-    """
-    The action server whose published feedback is counted.
-    """
-
-    published_feedback_per_cycle: list[int] = field(default_factory=list)
-    """
-    Number of feedback messages published before each control cycle.
-    """
-
-    def apply(self) -> bool:
-        self.published_feedback_per_cycle.append(
-            len(self.action_server.feedback_messages)
-        )
-        return False
-
-
 @dataclass(kw_only=True, eq=False)
 class StateChangeRecorder(StateChangeCallback):
     """
@@ -755,7 +720,6 @@ def motion_server(init_background_node, tmp_path: Path) -> MotionServerFixture:
         executor=executor,
         action_server=action_server,
         outgoing_world_updates=outgoing_world_updates,
-        node_states_publisher=giskard_node_states_publisher(),
         statechart_synchronizer=statechart_synchronizer,
     )
     command_publisher = RecordingCommandPublisher(world=world)
@@ -971,41 +935,6 @@ class TestGoalResult:
         result = json.loads(motion_server.action_server.sent_results[0].result)
         assert "error" not in result
 
-    def test_result_contains_the_final_states(
-        self, *, motion_server: MotionServerFixture
-    ) -> None:
-        """
-        The result reports the final life cycle and observation states of the goal.
-        """
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        result = json.loads(motion_server.action_server.sent_results[0].result)
-        reported = from_json(result[StatechartPayloadKey.NODE_STATES])
-        motion_statechart = motion_server.executor.statechart
-        assert (reported.life_cycle_values, reported.observation_values) == (
-            motion_statechart.life_cycle_state.data.tolist(),
-            motion_statechart.observation_state.data.tolist(),
-        )
-
-    def test_result_contains_the_last_observation_state(
-        self, *, motion_server: MotionServerFixture
-    ) -> None:
-        """
-        The result reports the observation every node took most recently.
-        """
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        result = json.loads(motion_server.action_server.sent_results[0].result)
-        motion_statechart = motion_server.executor.statechart
-        assert (
-            from_json(result[StatechartPayloadKey.NODE_STATES]).last_observation_values
-            == motion_statechart.last_observation_state.data.tolist()
-        )
-
 
 class TestStatesOfAFailedGoal:
     """
@@ -1025,7 +954,7 @@ class TestStatesOfAFailedGoal:
         motion_server.motion_server.run_idle_cycle()
 
         result = json.loads(motion_server.action_server.sent_results[-1].result)
-        assert StatechartPayloadKey.NODE_STATES not in result
+        assert MotionStatechartPayloadKey.STATECHART_POSITION not in result
 
 
 class TestCleanupAfterGoal:
@@ -1270,82 +1199,6 @@ class TestTrajectoryPlot:
         motion_server.motion_server.run_idle_cycle()
 
         assert len(motion_server.action_server.sent_results) == 2
-
-
-class TestStateFeedback:
-    """
-    The client learns at which tick the states it is sent were taken.
-    """
-
-    def test_the_last_feedback_carries_the_tick_the_goal_ended_on(
-        self, *, motion_server: MotionServerFixture
-    ) -> None:
-        """
-        The states of the last feedback were taken at the tick the goal ended on.
-        """
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        last_feedback = feedback_data(motion_server.action_server.feedback_messages[-1])
-        assert (
-            from_json(last_feedback[StatechartPayloadKey.NODE_STATES]).tick_count
-            == motion_server.executor.tick_count
-        )
-
-
-class TestGoalStructureFeedback:
-    """
-    The client learns the structure of a motion statechart once per goal.
-
-    Serializing the structure is expensive, so it happens while the goal is compiled and
-    not from inside a control cycle, whose duration is budgeted.
-    """
-
-    def test_the_structure_is_published_before_the_first_control_cycle(
-        self, *, motion_server: MotionServerFixture
-    ):
-        watcher = FeedbackCountingSynchronizer(
-            world=motion_server.executor.context.world,
-            action_server=motion_server.action_server,
-        )
-        motion_server.control_loop.inputs.synchronizers = [watcher]
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        assert watcher.published_feedback_per_cycle[0] == 1
-        first_feedback = feedback_data(motion_server.action_server.feedback_messages[0])
-        assert StatechartPayloadKey.STATECHART in first_feedback
-
-    def test_the_structure_is_published_once_per_goal(
-        self, *, motion_server: MotionServerFixture
-    ):
-        motion_server.action_server.goal_json = create_goal_json()
-
-        motion_server.motion_server.run_idle_cycle()
-
-        structures = [
-            message
-            for message in motion_server.action_server.feedback_messages
-            if StatechartPayloadKey.STATECHART in feedback_data(message)
-        ]
-        assert len(structures) == 1
-
-    def test_every_goal_publishes_its_own_structure(
-        self, *, motion_server: MotionServerFixture
-    ):
-        motion_server.action_server.goal_json = create_goal_json()
-        motion_server.motion_server.run_idle_cycle()
-        motion_server.action_server.goal_json = create_goal_json()
-        motion_server.motion_server.run_idle_cycle()
-
-        goal_ids_with_structure = [
-            feedback_data(message)["goal_id"]
-            for message in motion_server.action_server.feedback_messages
-            if StatechartPayloadKey.STATECHART in feedback_data(message)
-        ]
-        assert goal_ids_with_structure == [0, 1]
 
 
 class TestStatechartStream:

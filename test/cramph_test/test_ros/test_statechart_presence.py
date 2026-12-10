@@ -305,6 +305,38 @@ def test_a_peer_heard_just_before_this_one_started_announcing_is_watched(
 # %% announcing while the node is busy or not spun
 
 
+# %% the statecharts other peers run
+
+
+def test_the_current_announcements_name_the_statecharts_other_peers_run(
+    stepping_presence: StatechartPresence,
+) -> None:
+    """
+    A presence that announces nothing itself, as an inspector's, still hears the others.
+    """
+    statechart_id = uuid4()
+
+    stepping_presence.receive_announcement(
+        announcement_message(statechart_id=statechart_id, peer=other_peer())
+    )
+
+    assert stepping_presence.current_announcements() == [
+        PeerAnnouncement(statechart_id=statechart_id, peer=other_peer())
+    ]
+
+
+def test_an_announcement_older_than_the_timeout_is_not_current(
+    stepping_presence: StatechartPresence,
+) -> None:
+    stepping_presence.receive_announcement(
+        announcement_message(statechart_id=uuid4(), peer=other_peer())
+    )
+
+    let_announcements_stop(stepping_presence)
+
+    assert stepping_presence.current_announcements() == []
+
+
 def test_a_peer_announces_and_hears_while_its_node_is_busy(
     init_background_node: None, rclpy_node: Node
 ) -> None:

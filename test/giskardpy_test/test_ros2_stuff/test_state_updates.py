@@ -1,5 +1,5 @@
 """
-Tests of applying the states Giskard reports to the statechart of a client.
+Tests of applying the states Giskard publishes to the statechart of a client.
 """
 
 import json
@@ -10,21 +10,20 @@ from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.monitors import CountSimulationTimeSeconds
 from cramph.node import StatechartNode
-from cramph.reported_statechart import NodeStatesReceiver
 from cramph.state_history import StateHistory, StateHistoryObserver
 from cramph.statechart import Statechart
+from cramph.statechart_stream import StatechartSynchronizer
 from giskardpy.middleware.ros2.motion_goal import MotionGoal
 from giskardpy.motion_statechart.graph_node import EndMotion
 from krrood_synchronization.messages import Sender
 from semantic_digital_twin.input_synchronization import InputSynchronizer
 from semantic_digital_twin.world import World
 
-from .test_motion_server import (
-    GoalQueueMimic,
-    MotionServerFixture,
-    feedback_data,
-    motion_server,
+from ...cramph_test.dataset.statechart_stream_mimics import (
+    TickedSynchronizerPublishingIntoList,
 )
+from ...cramph_test.test_statechart.test_statechart_stream import deliver
+from .test_motion_server import MotionServerFixture, motion_server
 
 # %% mimics
 
@@ -59,48 +58,25 @@ class ObserverRecordingLifeCycles(StateHistoryObserver):
 
 
 @dataclass(kw_only=True)
-class ClientFollowingTheStates(InputSynchronizer):
+class ClientFollowingTheUpdates(InputSynchronizer):
     """
-    Stands in for a client that follows the states of the running goal in every
-    feedback, from inside the control loop.
-    """
-
-    statechart: Statechart | None = None
-    """
-    The client's copy of the statechart sent as the goal.
+    Stands in for a client that follows the updates Giskard publishes of the running
+    goal, from inside the control loop.
     """
 
-    action_server: GoalQueueMimic | None = None
+    publisher: TickedSynchronizerPublishingIntoList
     """
-    The action server whose feedback is read.
-    """
-
-    node_states_receiver: NodeStatesReceiver = field(
-        default_factory=NodeStatesReceiver, init=False
-    )
-    """
-    Takes over the node states of the feedback, as the client of Giskard does.
+    Publishes the updates of Giskard's copy of the statechart.
     """
 
-    _read_feedback_count: int = field(default=0, init=False)
+    follower: StatechartSynchronizer
     """
-    How many feedback messages were followed so far.
+    Keeps the client's copy of the statechart sent as the goal in step.
     """
 
     def apply(self) -> bool:
-        messages = self.action_server.feedback_messages
-        for message in messages[self._read_feedback_count :]:
-            self._follow(feedback=feedback_data(message))
-        self._read_feedback_count = len(messages)
+        deliver(publisher=self.publisher, receiver=self.follower)
         return False
-
-    def _follow(self, *, feedback: dict) -> None:
-        """
-        :param feedback: One feedback of the running goal.
-        """
-        self.node_states_receiver.take_over_node_states(
-            payload=feedback, statechart=self.statechart
-        )
 
 
 # %% following a running goal
@@ -118,10 +94,14 @@ def test_the_client_sees_a_node_run_before_the_goal_ends(
     statechart.add_node(node=EndMotion.when_true(node=counter))
     observer = ObserverRecordingLifeCycles(node=counter)
     statechart.state_history.add_observer(observer=observer)
-    following = ClientFollowingTheStates(
+    follower = StatechartSynchronizer(
+        sender=Sender(node_name="unwatched_client", process_id=0)
+    )
+    follower.start_synchronizing(statechart=statechart)
+    following = ClientFollowingTheUpdates(
         world=motion_server.executor.context.world,
-        statechart=statechart,
-        action_server=motion_server.action_server,
+        publisher=motion_server.statechart_synchronizer,
+        follower=follower,
     )
     motion_server.control_loop.inputs.synchronizers.append(following)
     motion_server.action_server.goal_json = json.dumps(

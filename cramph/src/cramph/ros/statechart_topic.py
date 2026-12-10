@@ -7,14 +7,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from uuid import UUID
 
+from cramph.ros.statechart_fetching import StatechartFetchClient
 from cramph.statechart import Statechart
 from cramph.statechart_stream import (
+    StatechartObserver,
     StatechartSynchronizer,
     TickedStatechartSynchronizer,
 )
 from krrood_synchronization.exceptions import DivergedFromPublisherError
-from krrood_synchronization.messages import Message
+from krrood_synchronization.messages import Message, Sender
 from krrood_synchronization.ros.topic_connection import SharedTopicConnection
 
 # %% the topic
@@ -97,3 +100,27 @@ class TickedStatechartSynchronizerOnTopic(
     def publish(self, *, message: Message) -> None:
         with self.numbering_as_next(message=message):
             self.topic.send(message=message)
+
+
+@dataclass(kw_only=True)
+class StatechartObserverOnTopic(StatechartObserver, StatechartSynchronizerOnTopic):
+    """
+    Observes a statechart other processes run over a :class:`StatechartTopic`, as an
+    inspector does, see :class:`~cramph.statechart_stream.StatechartObserver`.
+    """
+
+    fetch_client: StatechartFetchClient
+    """
+    Fetches the snapshot a joined statechart starts from.
+    """
+
+    def join(self, *, peer: Sender, statechart_id: UUID) -> None:
+        """
+        Observe the statechart `statechart_id` from now on, starting from the snapshot
+        `peer`, which runs it, serves, and missing none of the updates published while
+        the snapshot travels.
+
+        :raises StatechartNotServedError: If `peer` serves no snapshot in time.
+        """
+        self.topic.start_keeping_messages(model_id=statechart_id)
+        self.start_observing(snapshot=self.fetch_client.fetch_snapshot(peer=peer))

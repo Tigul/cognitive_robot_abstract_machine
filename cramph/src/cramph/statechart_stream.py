@@ -1,15 +1,17 @@
 """
 Copies of a statechart in several processes kept in step: each copy publishes the
-changes it made as a stream of updates and applies the updates of the other copies,
-through a :class:`StatechartSynchronizer`, or a :class:`TickedStatechartSynchronizer`
-for the copy an executor ticks, whose subclass carries the updates between processes.
+changes it made as a stream of updates and applies those of the other copies, through a
+:class:`StatechartSynchronizer`, a :class:`TickedStatechartSynchronizer` for the copy an
+executor ticks, or a :class:`StatechartObserver` that joins from a snapshot.
 """
 
 from __future__ import annotations
 
+import queue
 import threading
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -17,6 +19,7 @@ from uuid import UUID
 
 from typing_extensions import Any, Iterator
 
+from cramph.context import StatechartContext
 from cramph.data_types import Framework
 from cramph.exceptions import NoStatechartSynchronizedError
 from cramph.executor import Executor, StatechartExecutor, TickingExecutorExtension
@@ -24,7 +27,7 @@ from cramph.node import DeserializedNodeTracker, ReadingFramework
 from cramph.reported_statechart import ReportedNodeStates
 from cramph.statechart import Statechart
 from cramph.statechart_changes import StatechartChangeBlock
-from krrood.adapters.json_serializer import from_json
+from krrood.adapters.json_serializer import JSONData, from_json, to_json
 from krrood.exceptions import DataclassException
 from krrood_synchronization.exceptions import DivergedFromPublisherError
 from krrood_synchronization.messages import (
@@ -42,6 +45,7 @@ from krrood_synchronization.stream_participants import (
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.world import World
 
 # %% the updates
 
@@ -82,6 +86,29 @@ class StatechartUpdate(Message):
             self.node_states.apply(
                 statechart=statechart, ticking_framework=ticking_framework
             )
+
+
+@dataclass(kw_only=True)
+class StatechartSnapshot:
+    """
+    A running statechart as a process joining it starts from: the statechart, the states
+    of its nodes, and how far they contain the stream of every copy.
+    """
+
+    statechart: Statechart
+    """
+    The statechart, whose document holds its structure and no states.
+    """
+
+    node_states: ReportedNodeStates
+    """
+    The states of every node of :attr:`statechart`.
+    """
+
+    contained_positions: list[StreamPosition]
+    """
+    The position of the last update of each copy of :attr:`statechart` it contains.
+    """
 
 
 # %% the synchronizer
@@ -150,8 +177,18 @@ class StatechartSynchronizer(ReceivingParticipant):
         held back so far.
         """
         self._held_back_messages = HeldBackMessages(
-            participants=[self, *self.required_participants]
+            participants=[self, *self.required_participants],
+            waits_for_unkept_models=self.waits_for_unkept_models,
         )
+
+    @property
+    def waits_for_unkept_models(self) -> bool:
+        """
+        :return: Whether an update waits for the positions it requires of models the
+            process keeps no copy of, see
+            :attr:`~krrood_synchronization.stream_participants.HeldBackMessages.waits_for_unkept_models`.
+        """
+        return True
 
     def start_synchronizing(self, *, statechart: Statechart) -> None:
         """
@@ -347,6 +384,13 @@ class TickedStatechartSynchronizer(
     before, by statechart id.
     """
 
+    _snapshot_requests: queue.SimpleQueue[Future[JSONData]] = field(
+        default_factory=queue.SimpleQueue, init=False, repr=False
+    )
+    """
+    The snapshots requested and not taken yet, see :meth:`request_snapshot`.
+    """
+
     def start_synchronizing(self, *, statechart: Statechart) -> None:
         """
         Also continues the stream of the id of `statechart` where an earlier run left
@@ -437,6 +481,49 @@ class TickedStatechartSynchronizer(
             self.published_node_states = None
             return self.latest_published_position
 
+    def request_snapshot(self) -> Future[JSONData]:
+        """
+        :return: The serialized :class:`StatechartSnapshot` of :attr:`statechart` taken
+            when this copy publishes next, between two of its ticks, see
+            :meth:`publish_changes`.
+
+        .. warning:: Taking the snapshot lengthens the tick it follows.
+        """
+        request = Future()
+        self._snapshot_requests.put(request)
+        return request
+
+    def _take_requested_snapshots(self, *, tick_count: int) -> None:
+        """
+        Answer every snapshot request made so far and not cancelled with a snapshot of
+        :attr:`statechart`, which contains exactly what this copy published and applied.
+
+        :param tick_count: The tick the states are taken at.
+        """
+        if self._snapshot_requests.empty():
+            return
+        with self._publication_lock, self._application_lock:
+            snapshot = to_json(
+                StatechartSnapshot(
+                    statechart=self.statechart,
+                    node_states=ReportedNodeStates.from_statechart(
+                        statechart=self.statechart,
+                        tick_count=tick_count,
+                        position=StreamPosition(origin=self.origin),
+                        ticking_framework=None,
+                    ),
+                    contained_positions=[
+                        position
+                        for position in self.contained_positions
+                        if position.origin.model_id == self.statechart.statechart_id
+                    ],
+                )
+            )
+        while not self._snapshot_requests.empty():
+            request = self._snapshot_requests.get()
+            if request.set_running_or_notify_cancel():
+                request.set_result(snapshot)
+
     def receive(self, *, received: ReceivedMessage) -> None:
         """
         Holds `received` back until the next tick, see :meth:`before_tick`, rather than
@@ -455,12 +542,14 @@ class TickedStatechartSynchronizer(
 
     def publish_changes(self, *, tick_count: int) -> None:
         """
-        Publish the :meth:`take_unpublished_updates`, in order.
+        Publish the :meth:`take_unpublished_updates`, in order, then take the snapshots
+        requested, see :meth:`request_snapshot`.
 
         :param tick_count: The tick the states are taken at.
         """
         for update in self.take_unpublished_updates(tick_count=tick_count):
             self.publish(message=update)
+        self._take_requested_snapshots(tick_count=tick_count)
 
     def take_unpublished_updates(self, *, tick_count: int) -> list[StatechartUpdate]:
         """
@@ -531,3 +620,47 @@ class TickedStatechartSynchronizer(
         Publishes what the last tick of the run changed.
         """
         self.publish_changes(tick_count=executor.tick_count)
+
+
+# %% the copy of a process that only observes
+
+
+@dataclass(kw_only=True)
+class StatechartObserver(StatechartSynchronizer):
+    """
+    Keeps a copy of a running statechart that holds only its structure and the states of
+    its nodes in step, as an inspector does: it reads every node a framework ticks as a
+    stand-in and keeps none of the models the statechart builds on, such as its world.
+    """
+
+    def start_observing(self, *, snapshot: JSONData) -> None:
+        """
+        Keep the statechart of the serialized :class:`StatechartSnapshot` `snapshot` in
+        step from now on, applying only the updates it does not contain.
+        """
+        read_snapshot: StatechartSnapshot = from_json(
+            snapshot,
+            context=StatechartContext(world=World()),
+            **self._reading_kwargs(),
+        )
+        read_snapshot.node_states.apply(
+            statechart=read_snapshot.statechart, ticking_framework=None
+        )
+        for position in read_snapshot.contained_positions:
+            self.record_applied(position=position)
+        self.start_synchronizing(statechart=read_snapshot.statechart)
+
+    @property
+    def waits_for_unkept_models(self) -> bool:
+        """
+        False, unlike :attr:`StatechartSynchronizer.waits_for_unkept_models`, since this
+        copy keeps none of the models the statechart builds on.
+        """
+        return False
+
+    def _reading_kwargs(self) -> dict[str, Any]:
+        """
+        Reads a stand-in for every node a framework ticks, unlike
+        :meth:`StatechartSynchronizer._reading_kwargs`.
+        """
+        return ReadingFramework(reader=None).create_kwargs()

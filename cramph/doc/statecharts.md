@@ -692,10 +692,17 @@ per block its copy made, and the states of the nodes its framework ticks if they
 holds the updates of the other copies and applies them before the next tick, so a tick never
 sees the structure change under it, and writes only the states of nodes another framework
 ticks. A `StatechartSynchronizer` keeps a copy no executor ticks, handed to it with
-`start_synchronizing`, such as a client following what Giskard runs or an inspector: it
-applies the updates as they arrive and publishes nothing, since only a copy that ticks
-changes the statechart. Both apply each update of the other copies once and in order, and
-ignore their own.
+`start_synchronizing`, such as a client following what Giskard runs: it applies the updates
+as they arrive and publishes nothing, since only a copy that ticks changes the statechart.
+Both apply each update of the other copies once and in order, and ignore their own.
+
+A process joining a statechart that already runs, such as an inspector, starts from a
+`StatechartSnapshot`: its document, the states of its nodes and the position of every copy's
+stream they contain. The ticked copy takes it when asked (`request_snapshot`) right after it
+published, between two ticks, the only moment its document holds exactly what it published.
+A `StatechartObserver` keeps the joined copy in step: it reads a stand-in for every node a
+framework ticks (`ReadingFramework` naming no reader), and waits for no position of a model
+it keeps no copy of, such as the world.
 
 An update names the positions of the other streams its process contains, such as the changes
 of its world, and what its copy applied of the other copies. The receiving process has to
@@ -766,8 +773,13 @@ carries the updates over ROS. Every process holds one `StatechartTopic`, a
 `SharedTopicConnection` of `krrood_synchronization` to the topic all statechart updates
 travel on, which hands each update to the synchronizer of the process that keeps that
 statechart in step: a `StatechartSynchronizerOnTopic`, or a `TickedStatechartSynchronizerOnTopic`
-for the copy an executor ticks. A synchronizer follows the statechart it was last given, so one connection serves every goal
-of a long-running process. An update that cannot be applied is logged, and its publisher no
+for the copy an executor ticks. A synchronizer follows the statechart it was last given, so one
+connection serves every goal of a long-running process. Every ticking peer serves the snapshot
+of the statechart it runs (`StatechartFetchServer`, on a service named after the peer), and a
+`StatechartObserverOnTopic` joins one (`join`): its connection keeps the updates of that
+statechart from before it asks for the snapshot, so none published while the snapshot
+travels is lost. The statechart inspector lists the statecharts other peers announce, see
+below, and follows the one selected this way. An update that cannot be applied is logged, and its publisher no
 longer counts as caught up with. A ticked copy publishes the states of its nodes again
 after `node_states_repeat_period` even when they did not change, so that a copy that lost
 an update on the way catches up with them.
@@ -775,7 +787,8 @@ an update on the way catches up with them.
 A peer that ticks nodes of a statechart announces that it runs it while it does, through a
 `StatechartPresence` of `cramph.ros` on the topic `StatechartTopicName.PRESENCE`, which
 sends and receives on a thread of its own so that a busy process keeps announcing itself.
-`departed_peers` names the other peers that announced the statechart while this peer ran it,
+`current_announcements` names what the other peers run now, and `departed_peers` names the
+other peers that announced the statechart while this peer ran it,
 or shortly before, but not within `timeout`; a peer that never announced it is never named,
 and one that left an earlier run of it is forgotten when this peer starts announcing it. A
 peer still running the statechart stops it when another departs, since the nodes that peer

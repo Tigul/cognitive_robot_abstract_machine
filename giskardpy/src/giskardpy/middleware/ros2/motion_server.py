@@ -353,7 +353,6 @@ class MotionServer:
             self.statechart_synchronizer.record_applied(
                 position=goal.statechart_position
             )
-        self.feedback_publisher.publish_structure()
         background_node.get_node().get_logger().info("Done parsing goal message.")
 
     def write_trajectory_plot(self) -> None:
@@ -402,12 +401,10 @@ class MotionServer:
 
     def create_result(self, *, error: Exception | None) -> JsonAction.Result:
         """
-        Mark the goal as canceled, aborted or succeeded and describe its final state.
+        Mark the goal as canceled, aborted or succeeded and name how far it published.
 
-        A failed goal also reports the error itself, because the ROS action status alone
-        cannot tell a client whether sending the goal again would help. The error is
-        serialized so that the client can rebuild and raise the very same exception, see
-        :meth:`serialize_error`.
+        A failed goal also reports the error, serialized so that the client can rebuild
+        and raise the very same exception, see :meth:`serialize_error`.
         """
         match error:
             case ExecutionCanceledException():
@@ -421,11 +418,11 @@ class MotionServer:
             case _:
                 self.action_server.set_aborted()
                 background_node.get_node().get_logger().error(f"Goal aborted: {error}")
-        states = self.create_states()
+        result_data = self.create_published_positions()
         if error is not None:
-            states["error"] = self.serialize_error(error=error)
+            result_data["error"] = self.serialize_error(error=error)
         result = JsonAction.Result()
-        result.result = json.dumps(states)
+        result.result = json.dumps(result_data)
         return result
 
     def serialize_error(self, *, error: Exception) -> dict[str, Any]:
@@ -450,12 +447,13 @@ class MotionServer:
                 )
             )
 
-    def create_states(self) -> dict[str, Any]:
+    def create_published_positions(self) -> dict[str, Any]:
         """
-        Collect the final life cycle and observation state of the motion statechart.
+        Collect how far the goal published its changes, see
+        :meth:`ActionFeedbackPublisher.create_published_positions`.
 
-        A goal whose statechart could not be compiled has no states to report.
+        A goal whose statechart could not be compiled published none.
         """
         if self.executor.statechart is None:
             return {}
-        return self.feedback_publisher.create_states()
+        return self.feedback_publisher.create_published_positions()

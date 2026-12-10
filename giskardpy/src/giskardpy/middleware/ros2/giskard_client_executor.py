@@ -22,6 +22,7 @@ from cramph.executor import (
     RealTimePacer,
     StatechartExecutor,
 )
+from cramph.ros.statechart_fetching import StatechartFetchServer
 from cramph.ros.statechart_presence import StatechartPresence
 from cramph.ros.statechart_topic import (
     StatechartSynchronizerOnTopic,
@@ -446,10 +447,19 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
     Paces the ticks of the nodes of this client.
     """
 
+    statechart_fetch_server: StatechartFetchServer | None = field(
+        init=False, default=None
+    )
+    """
+    Serves the snapshot of the running statechart to the processes that join it, such as
+    an inspector.
+    """
+
     def __post_init__(self) -> None:
         """
         Also announces this client, since the nodes it ticks stop changing once it is
-        gone, see :meth:`RemoteGiskardExecutor.__post_init__`.
+        gone, and serves the snapshot of the statechart it runs, see
+        :meth:`RemoteGiskardExecutor.__post_init__`.
 
         :raises PeerContextWithoutFrameworkError: If :attr:`context` names no framework.
         """
@@ -457,6 +467,9 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
             raise PeerContextWithoutFrameworkError()
         super().__post_init__()
         self.announce_presence()
+        self.statechart_fetch_server = StatechartFetchServer(
+            node=self.node_handle, synchronizer=self.statechart_synchronizer
+        )
 
     def _create_statechart_synchronizer(self) -> TickedStatechartSynchronizerOnTopic:
         """
@@ -507,6 +520,14 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
             self.stop_announcing_the_statechart()
             self._client.cancel_running_goal()
             self.finish_run()
+
+    def close(self) -> None:
+        """
+        Also stops serving the snapshot of the statechart, see
+        :meth:`RemoteGiskardExecutor.close`.
+        """
+        self.statechart_fetch_server.close()
+        super().close()
 
     def _raise_if_a_peer_left(self) -> None:
         """

@@ -282,6 +282,19 @@ class StatechartPresence:
                 and now - announced_at > self.timeout.total_seconds()
             ]
 
+    def current_announcements(self) -> list[PeerAnnouncement]:
+        """
+        :return: The announcements of the other peers heard within :attr:`timeout`,
+            naming the statecharts they run now.
+        """
+        now = self.clock()
+        with self._lock:
+            return [
+                announcement
+                for announcement, announced_at in self.last_announcements.items()
+                if now - announced_at <= self.timeout.total_seconds()
+            ]
+
     def stop(self) -> None:
         """
         Stop announcing and receiving.

@@ -18,10 +18,10 @@ from sqlalchemy.orm import sessionmaker
 from giskardpy.exceptions import NoControlledJointsError
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
+from cramph.ros.statechart_fetching import StatechartFetchServer
 from cramph.ros.statechart_presence import StatechartPresence
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
-from cramph.reported_statechart import NodeStatesPublisher
 from cramph.ros.statechart_topic import (
     StatechartTopic,
     TickedStatechartSynchronizerOnTopic,
@@ -160,6 +160,14 @@ class Giskard:
     Serves the whole world to processes that join later.
     """
 
+    statechart_fetch_server: StatechartFetchServer | None = field(
+        init=False, default=None
+    )
+    """
+    Serves the snapshot of the motion statechart of the running goal to the processes
+    that join it, such as an inspector.
+    """
+
     @classmethod
     def standalone(
         cls, *, world_source: WorldSource, qp_controller_config: QPControllerConfig
@@ -223,6 +231,10 @@ class Giskard:
 
         self.setup_world_model_ros_interface()
         self.motion_server = self.create_motion_server()
+        self.statechart_fetch_server = StatechartFetchServer(
+            node=background_node.get_node(),
+            synchronizer=self.motion_server.statechart_synchronizer,
+        )
         node_logger.info("Connecting to the robot.")
         self.robot_interface_config.attach(giskard=self)
         self.robot_interface_config.connect()
@@ -256,9 +268,6 @@ class Giskard:
             executor=self.executor,
             action_server=action_server,
             outgoing_world_updates=outgoing_world_updates,
-            node_states_publisher=NodeStatesPublisher(
-                sender=self.world_synchronizer.origin.sender
-            ),
             statechart_synchronizer=statechart_synchronizer,
         )
         cycle_counter = CycleCounter()
@@ -363,6 +372,8 @@ class Giskard:
             self.model_reload_synchronizer.close()
         if self.world_fetcher is not None:
             self.world_fetcher.close()
+        if self.statechart_fetch_server is not None:
+            self.statechart_fetch_server.close()
         if self.motion_server is not None:
             self.motion_server.client_watchdog.presence.stop()
             self.motion_server.action_server.close()

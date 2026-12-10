@@ -2685,12 +2685,13 @@ class ReadingFramework(SerializationKeywordArgument):
     """
     The framework a document of nodes is read by. It builds the nodes it ticks, and
     reads a stand-in for every node another framework ticks, without importing the
-    class of that node. A reader naming no framework builds every node.
+    class of that node. A document read without one builds every node.
     """
 
-    reader: Framework
+    reader: Framework | None
     """
-    The framework that reads the document.
+    The framework that reads the document; ``None`` for a reader that ticks no node,
+    such as an inspector, which reads a stand-in for every node a framework ticks.
     """
 
     @classmethod
@@ -2701,7 +2702,7 @@ class ReadingFramework(SerializationKeywordArgument):
         :param ticking_framework: The framework that ticks a node.
         :param from_json_kwargs: The keyword arguments of a ``from_json`` call.
         :return: Whether the framework reading the document ticks that node, which a
-            reader naming no framework does for every node.
+            document read without a :class:`ReadingFramework` does for every node.
         """
         reading_framework = from_json_kwargs.get(cls._keyword())
         return (

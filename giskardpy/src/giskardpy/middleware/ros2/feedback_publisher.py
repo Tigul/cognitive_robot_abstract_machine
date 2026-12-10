@@ -1,11 +1,10 @@
 """
-The feedback Giskard sends the action client about the motion statechart of the
-running goal.
+The feedback Giskard sends the action client about how far the running goal published
+its changes.
 """
 
 from __future__ import annotations
 
-from cramph.reported_statechart import NodeStatesPublisher, StatechartPayloadKey
 import json
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -14,7 +13,7 @@ from json_msgs.action import JsonAction
 from typing_extensions import TYPE_CHECKING, Any
 
 from cramph.executor import StatechartExecutor
-from cramph.statechart_stream import StatechartSynchronizer
+from cramph.statechart_stream import TickedStatechartSynchronizer
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
 from krrood.adapters.json_serializer import to_json
 
@@ -24,8 +23,7 @@ if TYPE_CHECKING:
 
 class MotionStatechartPayloadKey(StrEnum):
     """
-    The keys of the motion statechart feedback sent to the action client on top of the
-    :class:`~cramph.reported_statechart.StatechartPayloadKey`.
+    The keys of the feedback and the result of a goal sent to the action client.
     """
 
     PUBLISHED_POSITION = "published_position"
@@ -38,15 +36,17 @@ class MotionStatechartPayloadKey(StrEnum):
     STATECHART_POSITION = "statechart_position"
     """
     The position the motion statechart of the goal published its changes up to, which
-    the client's copy has to contain before the client reads its states or answers a
-    node waiting for a child; left out while it published nothing.
+    the client's copy has to contain before the client reads its states; left out while
+    it published nothing.
     """
 
 
 @dataclass(kw_only=True)
 class ActionFeedbackPublisher:
     """
-    Reports the state of the running motion statechart to the action client.
+    Tells the action client how far the changes of the running goal to Giskard's world
+    and to its motion statechart were published; the client follows both on their
+    topics.
     """
 
     executor: StatechartExecutor
@@ -64,15 +64,9 @@ class ActionFeedbackPublisher:
     Tells which changes of Giskard's world the running goal published.
     """
 
-    node_states_publisher: NodeStatesPublisher
+    statechart_synchronizer: TickedStatechartSynchronizer
     """
-    Numbers the node states of every feedback and result, so that a reader of the
-    feedback takes over none older than one it took over.
-    """
-
-    statechart_synchronizer: StatechartSynchronizer
-    """
-    Publishes the changes of the motion statechart of the goal to the client.
+    Publishes the changes of the motion statechart of the goal.
     """
 
     last_history_length: int = field(init=False, default=-1)
@@ -80,32 +74,6 @@ class ActionFeedbackPublisher:
     Length of the statechart history at the most recent feedback, used to detect state
     changes.
     """
-
-    sent_change_block_count: int = field(init=False, default=0)
-    """
-    How many change blocks of the statechart the feedback covered so far, by sending
-    either the structure or the blocks themselves.
-    """
-
-    def publish_structure(self) -> None:
-        """
-        Send the state of the motion statechart together with its structure.
-
-        Serializing the structure is expensive, so it is sent once while the goal is
-        compiled instead of from inside a control cycle.
-        """
-        if self.executor.statechart is None:
-            return
-        data = self.create_states()
-        data[StatechartPayloadKey.STATECHART] = (
-            self.executor.statechart.create_structure_copy().to_json()
-        )
-        data[StatechartPayloadKey.GOAL_ID] = self.action_server.goal_id
-        self.last_history_length = len(self.executor.statechart.state_history)
-        self.sent_change_block_count = len(
-            self.executor.statechart.structure_change_recorder.change_blocks
-        )
-        self.send(data=data)
 
     def publish_if_changed(self) -> None:
         """
@@ -119,50 +87,27 @@ class ActionFeedbackPublisher:
 
     def publish(self) -> None:
         """
-        Send feedback regardless of whether anything changed, with the change blocks the
-        statechart closed since the structure or the change blocks were sent last.
+        Send feedback regardless of whether anything changed.
         """
-        statechart = self.executor.statechart
-        if statechart is None:
+        if self.executor.statechart is None:
             return
-        data = self.create_states()
-        data[StatechartPayloadKey.GOAL_ID] = self.action_server.goal_id
-        unsent_change_blocks = statechart.structure_change_recorder.change_blocks[
-            self.sent_change_block_count :
-        ]
-        if unsent_change_blocks:
-            data[StatechartPayloadKey.CHANGE_BLOCKS] = [
-                change_block.create_structure_copy().to_json()
-                for change_block in unsent_change_blocks
-            ]
-            self.sent_change_block_count = len(
-                statechart.structure_change_recorder.change_blocks
-            )
-        self.send(data=data)
+        self.send(data=self.create_published_positions())
 
-    def create_states(self) -> dict[str, Any]:
+    def create_published_positions(self) -> dict[str, Any]:
         """
-        Collect the states of the nodes of the motion statechart, and how far the
-        changes of the goal's world and statechart were published.
+        Collect how far the changes of the goal's world and statechart were published.
         """
-        motion_statechart = self.executor.statechart
-        states = {
-            StatechartPayloadKey.NODE_STATES: to_json(
-                self.node_states_publisher.report(
-                    statechart=motion_statechart, tick_count=self.executor.tick_count
-                )
-            ),
-        }
+        positions = {}
         published_position = self.outgoing_world_updates.published_position_of_goal()
         if published_position is not None:
-            states[MotionStatechartPayloadKey.PUBLISHED_POSITION] = to_json(
+            positions[MotionStatechartPayloadKey.PUBLISHED_POSITION] = to_json(
                 published_position
             )
         if self.statechart_synchronizer.published_sequence_number > 0:
-            states[MotionStatechartPayloadKey.STATECHART_POSITION] = to_json(
+            positions[MotionStatechartPayloadKey.STATECHART_POSITION] = to_json(
                 self.statechart_synchronizer.latest_published_position
             )
-        return states
+        return positions
 
     def has_state_changed(self) -> bool:
         """
