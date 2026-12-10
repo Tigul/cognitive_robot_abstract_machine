@@ -8,4 +8,4 @@ Done
 - Luca's review answered (6883e8cf8a): 6DoF moves by offset so rollback is exact; get_parent_connection_by_child_id un-memoized; connection_as_added restores original offset; 3 threads replied + resolved; description updated
 
 Next
-- Wait for Luca/Naren re-review; follow-up for moving TF-tracked Connection6DoF (TfFrameSynchronizer)
+- Wait for Luca/Naren re-review; TF-tracked Connection6DoF move is cram2#1181
