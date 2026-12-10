@@ -18,7 +18,8 @@ from sqlalchemy.orm import sessionmaker
 from giskardpy.exceptions import NoControlledJointsError
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
+from cramph.ros.statechart_presence import StatechartPresence
+from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from cramph.reported_statechart import NodeStatesPublisher
 from cramph.ros.statechart_topic import (
@@ -237,7 +238,10 @@ class Giskard:
             action_type=JsonAction,
         )
         client_watchdog = ClientWatchdog(
-            presence=HeartbeatPresence(node=background_node.get_node()),
+            presence=StatechartPresence(
+                node=background_node.get_node(),
+                peer=self.world_synchronizer.origin.sender,
+            ),
         )
         outgoing_world_updates = OutgoingWorldUpdates(
             world_synchronizer=self.world_synchronizer

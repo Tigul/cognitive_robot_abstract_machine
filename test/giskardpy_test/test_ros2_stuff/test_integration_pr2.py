@@ -22,6 +22,7 @@ from cramph.exceptions import EmptyStatechartError
 from giskardpy.motion_statechart.graph_node import EndMotion
 from cramph.monitors import CountSeconds
 from cramph.statechart import Statechart
+from cramph.ros.statechart_presence import PeerAnnouncement
 from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
 from giskardpy.motion_statechart.tasks.cartesian_tasks import (
     CartesianPose,
@@ -492,13 +493,16 @@ class TestActionServerEvents:
         giskard.api.announce_presence()
         goal_accepted_future = giskard.api.execute_async()
         wait_for_future_to_complete(goal_accepted_future)
-        client_watchdog = giskard.giskard.motion_server.client_watchdog
+        giskard_presence = giskard.giskard.motion_server.client_watchdog.presence
+        client_announcement = PeerAnnouncement(
+            statechart_id=statechart.statechart_id, peer=giskard.api.client
+        )
         assert wait_until(
-            lambda: client_watchdog.presence.watched_client == giskard.api.client,
+            lambda: client_announcement in giskard_presence.last_announcements,
             timeout=30.0,
         )
 
-        giskard.api.heartbeat_publisher.stop()
+        giskard.api.presence.stop()
 
         with pytest.raises(ClientDisconnectedError) as disconnect:
             await giskard.api.get_result()

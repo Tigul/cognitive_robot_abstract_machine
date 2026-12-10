@@ -22,6 +22,7 @@ from cramph.executor import (
     RealTimePacer,
     StatechartExecutor,
 )
+from cramph.ros.statechart_presence import StatechartPresence
 from cramph.ros.statechart_topic import (
     StatechartSynchronizerOnTopic,
     StatechartTopic,
@@ -29,12 +30,12 @@ from cramph.ros.statechart_topic import (
 )
 from cramph.statechart import Statechart
 from semantic_digital_twin.adapters.ros import background_node
-from giskardpy.middleware.ros2.client_presence import ClientHeartbeatPublisher
 from giskardpy.middleware.ros2.exceptions import (
     GiskardDidNotTakeOverStatechartError,
     GiskardStatechartUpdateNotReceivedError,
     NoActiveGoalToCancelError,
     PeerContextWithoutFrameworkError,
+    PeerLeftStatechartError,
     StatechartNotEndedByResultError,
 )
 from giskardpy.middleware.ros2.feedback_publisher import MotionStatechartPayloadKey
@@ -116,18 +117,10 @@ class RemoteGiskardExecutor(Executor, ABC):
     Applies the changes Giskard publishes to the compiled statechart while it runs.
     """
 
-    announces_presence: bool = field(default=False, kw_only=True)
+    presence: StatechartPresence | None = field(init=False, default=None)
     """
-    Whether this client announces itself to Giskard from the start, see
-    :meth:`announce_presence`.
-    """
-
-    heartbeat_publisher: ClientHeartbeatPublisher | None = field(
-        init=False, default=None
-    )
-    """
-    Announces to Giskard that this client is still waiting for its goal, or ``None``
-    while this client does not announce itself.
+    Announces the statechart this client runs to its other peers, Giskard among them, or
+    ``None`` while this client does not announce itself.
     """
 
     def __post_init__(self):
@@ -152,8 +145,6 @@ class RemoteGiskardExecutor(Executor, ABC):
         )
         self.statechart_topic = StatechartTopic(node=self.node_handle)
         self.statechart_synchronizer = self._create_statechart_synchronizer()
-        if self.announces_presence:
-            self.announce_presence()
         giskard_topic = f"{self.giskard_node_name}/command"
         self._client = GiskardActionClient(
             node_handle=self.node_handle,
@@ -178,28 +169,39 @@ class RemoteGiskardExecutor(Executor, ABC):
     @property
     def client(self) -> Sender:
         """
-        Who this client is, as it names itself in its goals and its heartbeats.
+        Who this client is, as it names itself in its goals and its announcements.
         """
         return self.world_updates.world_synchronizer.origin.sender
 
     def announce_presence(self) -> None:
         """
-        Start announcing to Giskard that this client is still there.
+        Announce from now on, while a statechart runs, that this client runs it.
 
-        Giskard only watches clients that announce themselves. It stops the goal of one
-        whose announcements stop arriving, so that a robot does not finish a motion
-        nobody is waiting for any more. This is off unless asked for, because a client
-        on a machine too busy to announce itself in time looks just like one that died.
+        Giskard stops the goal of a client whose announcements stop arriving, and never
+        that of a client that does not announce itself.
 
         Does nothing if this client already announces itself.
         """
-        if self.heartbeat_publisher is not None:
+        if self.presence is not None:
             return
-        self.heartbeat_publisher = ClientHeartbeatPublisher(
-            node=self.node_handle,
-            client=self.client,
-            giskard_node_name=self.giskard_node_name,
-        )
+        self.presence = StatechartPresence(node=self.node_handle, peer=self.client)
+
+    def start_announcing_the_statechart(self) -> None:
+        """
+        Announce that this client runs :attr:`statechart`, if it announces itself at
+        all, see :meth:`announce_presence`.
+        """
+        if self.presence is None:
+            return
+        self.presence.start_announcing(statechart_id=self.statechart.statechart_id)
+
+    def stop_announcing_the_statechart(self) -> None:
+        """
+        Stop announcing that this client runs :attr:`statechart`.
+        """
+        if self.presence is None:
+            return
+        self.presence.stop_announcing(statechart_id=self.statechart.statechart_id)
 
     @property
     def robot_name(self) -> PrefixedName:
@@ -307,16 +309,15 @@ class RemoteGiskardExecutor(Executor, ABC):
     def close(self) -> None:
         """
         Withdraw the action client and the statechart topic connection from the ROS
-        graph and stop announcing this client's heartbeat to Giskard, if it announces
-        one.
+        graph and stop announcing this client, if it announces itself.
 
         :attr:`node_handle` is left untouched, since its caller owns it.
         """
         self._client.close()
         self.statechart_topic.close()
-        if self.heartbeat_publisher is None:
+        if self.presence is None:
             return
-        self.heartbeat_publisher.stop()
+        self.presence.stop()
 
 
 # %% Giskard ticking every node
@@ -328,6 +329,24 @@ class GiskardClientExecutor(RemoteGiskardExecutor):
     Executes a statechart by sending it to Giskard over ROS, which ticks every node of
     it, and waiting until it ended there; the compiled statechart follows Giskard's.
     """
+
+    announces_presence: bool = field(default=False, kw_only=True)
+    """
+    Whether this client announces itself from the start, see
+    :meth:`~RemoteGiskardExecutor.announce_presence`.
+
+    .. note:: Off by default: a client on a machine too busy to announce itself in time
+        looks just like one that died, and this client ticks no node.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Also announces this client if :attr:`announces_presence`, see
+        :meth:`RemoteGiskardExecutor.__post_init__`.
+        """
+        super().__post_init__()
+        if self.announces_presence:
+            self.announce_presence()
 
     @property
     def ticking_framework(self) -> Framework:
@@ -362,6 +381,7 @@ class GiskardClientExecutor(RemoteGiskardExecutor):
         :return: future that completes once Giskard accepted or rejected the goal
         """
         self.statechart.sanity_check()
+        self.start_announcing_the_statechart()
         return self._client.send_goal_async(
             goal=self._create_goal_message(debug_output=debug_output)
         )
@@ -382,10 +402,12 @@ class GiskardClientExecutor(RemoteGiskardExecutor):
         """
         self.statechart.sanity_check()
         goal_message = self._create_goal_message(debug_output=debug_output)
+        self.start_announcing_the_statechart()
         try:
             self._catch_up_with_result(result=self._client.send_goal(goal=goal_message))
             self._check_statechart_ended()
         finally:
+            self.stop_announcing_the_statechart()
             self.finish_run()
 
     async def get_result(self):
@@ -402,6 +424,7 @@ class GiskardClientExecutor(RemoteGiskardExecutor):
             self._catch_up_with_result(result=result)
             self._check_statechart_ended()
         finally:
+            self.stop_announcing_the_statechart()
             self.finish_run()
 
 
@@ -425,11 +448,15 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
 
     def __post_init__(self) -> None:
         """
+        Also announces this client, since the nodes it ticks stop changing once it is
+        gone, see :meth:`RemoteGiskardExecutor.__post_init__`.
+
         :raises PeerContextWithoutFrameworkError: If :attr:`context` names no framework.
         """
         if self.context is None or self.context.framework is None:
             raise PeerContextWithoutFrameworkError()
         super().__post_init__()
+        self.announce_presence()
 
     def _create_statechart_synchronizer(self) -> TickedStatechartSynchronizerOnTopic:
         """
@@ -447,11 +474,14 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
         """
         Hands the compiled statechart over to Giskard and ticks the nodes of this client
         until Giskard's result arrived, then takes the result over as
-        :meth:`GiskardClientExecutor.execute` does.
+        :meth:`GiskardClientExecutor.execute` does. A run that ends before the result
+        cancels the goal.
 
         :param debug_output: what Giskard produces to debug this goal
         :raises GiskardDidNotTakeOverStatechartError: If Giskard publishes no update of
             the statechart within :attr:`statechart_update_timeout`.
+        :raises PeerLeftStatechartError: If a peer that announced that it runs the
+            statechart stopped announcing it.
         :raises StatechartNotEndedByResultError: If a goal that succeeded leaves the
             statechart not ended once this client ticked after Giskard's final changes.
         """
@@ -460,10 +490,12 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
             debug_output=debug_output,
             statechart_position=self.statechart_synchronizer.mark_handed_over(),
         )
+        self.start_announcing_the_statechart()
         try:
             self._client.start_goal(goal=goal_message)
             self._wait_until_giskard_took_over()
             while self._client.result is None:
+                self._raise_if_a_peer_left()
                 self.tick()
                 self.pacer.sleep()
             self._catch_up_with_result(
@@ -472,7 +504,22 @@ class GiskardPeerExecutor(RemoteGiskardExecutor, StatechartExecutor):
             self.tick()
             self._check_statechart_ended()
         finally:
+            self.stop_announcing_the_statechart()
+            self._client.cancel_running_goal()
             self.finish_run()
+
+    def _raise_if_a_peer_left(self) -> None:
+        """
+        :raises PeerLeftStatechartError: If a peer that announced that it runs
+            :attr:`statechart` stopped announcing it.
+        """
+        departed_peers = self.presence.departed_peers(
+            statechart_id=self.statechart.statechart_id
+        )
+        if departed_peers:
+            raise PeerLeftStatechartError(
+                statechart_id=self.statechart.statechart_id, peers=departed_peers
+            )
 
     def _wait_until_giskard_took_over(self) -> None:
         """

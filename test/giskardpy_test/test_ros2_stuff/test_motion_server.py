@@ -17,7 +17,8 @@ import pytest
 from cramph.executor import NoPacing
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import GoalOutcome
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
+from cramph.ros.statechart_presence import StatechartPresence
+from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.command_publishing import CommandPublisher
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from giskardpy.middleware.ros2.exceptions import (
@@ -68,7 +69,12 @@ from cramph.executor import ExecutorExtension, StatechartExecutor
 from ...cramph_test.dataset.statechart_stream_mimics import (
     TickedSynchronizerPublishingIntoList,
 )
-from .test_client_presence import SteppingClock, heartbeat_of, let_heartbeats_stop
+from ...cramph_test.test_ros.test_statechart_presence import (
+    SteppingClock,
+    announcement_message,
+    let_announcements_stop,
+)
+from ...krrood_synchronization_test.test_topic_synchronizer import unique_topic
 
 # %% mimics of the ros facing collaborators
 
@@ -451,9 +457,9 @@ class CycleWatchingGoalCanceler(InputSynchronizer):
 @dataclass(kw_only=True)
 class CycleWatchingClientDisconnector(InputSynchronizer):
     """
-    Watches the completed cycles from inside the control loop and lets the client of the
-    goal disappear once enough of them passed, standing in for a client that dies in the
-    middle of a never-ending motion.
+    Watches the completed cycles from inside the control loop, lets the client of the
+    goal announce the statechart Giskard runs and later disappear, standing in for a
+    client that dies in the middle of a never-ending motion.
     """
 
     cycle_counter: CycleCounter = None
@@ -461,9 +467,19 @@ class CycleWatchingClientDisconnector(InputSynchronizer):
     The counter that is watched.
     """
 
-    client_presence: HeartbeatPresence | None = None
+    client_presence: StatechartPresence | None = None
     """
-    The check that stops reporting the client as present.
+    The presence of Giskard, which hears the client's announcements.
+    """
+
+    client: Sender | None = None
+    """
+    The client that announces itself and leaves.
+    """
+
+    ticks_until_first_announcement: int = 0
+    """
+    How many ticks to observe before the client announces itself.
     """
 
     ticks_until_disconnect: int = 5
@@ -471,50 +487,31 @@ class CycleWatchingClientDisconnector(InputSynchronizer):
     How many ticks to observe before the client leaves.
     """
 
-    disconnected: bool = field(init=False, default=False)
-    """
-    Whether the client's heartbeats have already been let to stop.
-    """
-
-    def apply(self) -> bool:
-        if not self.disconnected and (
-            self.cycle_counter.completed_cycles >= self.ticks_until_disconnect
-        ):
-            let_heartbeats_stop(self.client_presence)
-            self.disconnected = True
-        return False
-
-
-@dataclass(kw_only=True)
-class CycleWatchingLateClientDisconnector(CycleWatchingClientDisconnector):
-    """
-    Lets the client of the goal announce itself only once the motion is running, and
-    disappear later, standing in for a client whose first heartbeat arrives after its
-    goal was accepted.
-    """
-
-    client: Sender | None = None
-    """
-    The client that announces itself late.
-    """
-
-    ticks_until_first_heartbeat: int = 2
-    """
-    How many ticks to observe before the client announces itself.
-    """
-
     announced: bool = field(init=False, default=False)
     """
     Whether the client has already announced itself.
     """
 
+    disconnected: bool = field(init=False, default=False)
+    """
+    Whether the client's announcements have already been let to stop.
+    """
+
     def apply(self) -> bool:
-        if not self.announced and (
-            self.cycle_counter.completed_cycles >= self.ticks_until_first_heartbeat
+        completed_cycles = self.cycle_counter.completed_cycles
+        if (
+            not self.announced
+            and completed_cycles >= self.ticks_until_first_announcement
         ):
-            self.client_presence.receive_heartbeat(message=heartbeat_of(self.client))
+            [statechart_id] = self.client_presence.announced_statechart_ids
+            self.client_presence.receive_announcement(
+                announcement_message(statechart_id=statechart_id, peer=self.client)
+            )
             self.announced = True
-        return super().apply()
+        if not self.disconnected and completed_cycles >= self.ticks_until_disconnect:
+            let_announcements_stop(self.client_presence)
+            self.disconnected = True
+        return False
 
 
 @dataclass(kw_only=True)
@@ -704,10 +701,10 @@ class MotionServerFixture:
     control_loop: ControlLoop
     client: Sender
     """
-    The client the heartbeats of :attr:`client_presence` come from.
+    The client whose goals the tests send.
     """
 
-    client_presence: HeartbeatPresence
+    client_presence: StatechartPresence
     command_publisher: RecordingCommandPublisher
     idle_input: RecordingInputSynchronizer
     control_input: RecordingInputSynchronizer
@@ -765,10 +762,12 @@ def motion_server(init_background_node, tmp_path: Path) -> MotionServerFixture:
     control_input = RecordingInputSynchronizer(world=world, executor=executor)
     cycle_counter = CycleCounter()
     client = Sender(node_name="watched_client", process_id=1)
-    client_presence = HeartbeatPresence(
-        node=background_node.get_node(), clock=SteppingClock()
+    client_presence = StatechartPresence(
+        node=background_node.get_node(),
+        peer=Sender(node_name="giskard", process_id=0),
+        topic_name=unique_topic(scenario="motion_server_presence"),
+        clock=SteppingClock(),
     )
-    client_presence.receive_heartbeat(message=heartbeat_of(client))
     client_watchdog = ClientWatchdog(presence=client_presence)
     control_loop = ControlLoop(
         executor=executor,
@@ -1201,6 +1200,7 @@ class TestTrajectoryPlot:
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
+                client=motion_server.client,
             )
         ]
         motion_server.action_server.goal_json = create_goal_json(
@@ -1833,6 +1833,7 @@ class TestClientDisconnect:
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
+                client=motion_server.client,
             )
         ]
 
@@ -1848,19 +1849,20 @@ class TestClientDisconnect:
         self, *, motion_server: MotionServerFixture
     ):
         """
-        A client's first heartbeat can arrive after its goal was accepted, and that goal
-        still has to be stopped once the client is gone.
+        A client's first announcement can arrive after its goal was accepted, and that
+        goal still has to be stopped once the client is gone.
         """
         late_client = Sender(node_name="late_client", process_id=2)
         motion_server.action_server.goal_json = create_goal_json(
             seconds=100.0, client=late_client
         )
         motion_server.control_loop.inputs.synchronizers = [
-            CycleWatchingLateClientDisconnector(
+            CycleWatchingClientDisconnector(
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
                 client=late_client,
+                ticks_until_first_announcement=2,
             )
         ]
 
@@ -1882,6 +1884,7 @@ class TestClientDisconnect:
                 world=motion_server.executor.context.world,
                 cycle_counter=motion_server.cycle_counter,
                 client_presence=motion_server.client_presence,
+                client=motion_server.client,
             )
         ]
 
@@ -1925,4 +1928,4 @@ class TestClientDisconnect:
 
         motion_server.motion_server.run_idle_cycle()
 
-        assert motion_server.client_presence.watched_client is None
+        assert motion_server.motion_server.client_watchdog.watched_goal is None

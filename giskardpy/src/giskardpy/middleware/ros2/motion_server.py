@@ -21,6 +21,7 @@ from cramph.node import ReadingFramework
 from cramph.statechart_stream import TickedStatechartSynchronizer
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
+from cramph.ros.statechart_presence import PeerAnnouncement
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from giskardpy.middleware.ros2.cycle_counter import CycleCounter
@@ -256,7 +257,11 @@ class MotionServer:
                 data=json.loads(self.action_server.goal_msg.goal)
             )
             debug_output = goal.debug_output
-            self.client_watchdog.watch(client=goal.client)
+            self.client_watchdog.watch(
+                goal=PeerAnnouncement(
+                    statechart_id=goal.statechart_id, peer=goal.client
+                )
+            )
             self.wait_for_required_world_updates(
                 required_position=goal.required_position
             )

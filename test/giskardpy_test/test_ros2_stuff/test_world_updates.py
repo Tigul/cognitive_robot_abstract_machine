@@ -16,7 +16,8 @@ import pytest
 from cramph.executor import NoPacing
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.command_publishing import CommandPublisher
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
+from cramph.ros.statechart_presence import StatechartPresence
+from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from giskardpy.middleware.ros2.exceptions import (
     GiskardWorldUpdateNotReceivedError,
@@ -512,7 +513,10 @@ def control_loop(init_background_node) -> ControlLoopFixture:
             executor=executor,
             action_server=action_server,
             client_watchdog=ClientWatchdog(
-                presence=HeartbeatPresence(node=background_node.get_node())
+                presence=StatechartPresence(
+                    node=background_node.get_node(),
+                    peer=Sender(node_name="giskard", process_id=0),
+                )
             ),
             feedback_publisher=ActionFeedbackPublisher(
                 executor=executor,
@@ -659,7 +663,10 @@ def local_control_loop(init_background_node) -> ControlLoop:
         executor=executor,
         action_server=action_server,
         client_watchdog=ClientWatchdog(
-            presence=HeartbeatPresence(node=background_node.get_node())
+            presence=StatechartPresence(
+                node=background_node.get_node(),
+                peer=Sender(node_name="giskard", process_id=0),
+            )
         ),
         feedback_publisher=ActionFeedbackPublisher(
             executor=executor,

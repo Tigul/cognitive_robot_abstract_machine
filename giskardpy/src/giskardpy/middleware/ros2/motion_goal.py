@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from uuid import UUID
 from typing_extensions import Self, Any
 
 
 from krrood.adapters.json_serializer import SubclassJSONSerializer, from_json, to_json
 from krrood_synchronization.messages import Sender, StreamPosition
 
-from cramph.statechart import Statechart
+from cramph.statechart import Statechart, StatechartJSONKey
 
 # %% the payload of a motion goal
 
@@ -181,6 +182,15 @@ class MotionGoal(SubclassJSONSerializer):
             statechart_position=(
                 None if statechart_position is None else from_json(statechart_position)
             ),
+        )
+
+    @property
+    def statechart_id(self) -> UUID:
+        """
+        The id of the motion statechart, read without parsing it.
+        """
+        return from_json(
+            self.motion_statechart_json_data[StatechartJSONKey.STATECHART_ID]
         )
 
     def parse_motion_statechart(self, **kwargs: Any) -> Statechart:

@@ -765,6 +765,22 @@ longer counts as caught up with. A ticked copy publishes the states of its nodes
 after `node_states_repeat_period` even when they did not change, so that a copy that lost
 an update on the way catches up with them.
 
+A peer that ticks nodes of a statechart announces that it runs it while it does, through a
+`StatechartPresence` of `cramph.ros` on the topic `StatechartTopicName.PRESENCE`, which
+sends and receives on a thread of its own so that a busy process keeps announcing itself.
+`departed_peers` names the other peers that announced the statechart while this peer ran it,
+or shortly before, but not within `timeout`; a peer that never announced it is never named,
+and one that left an earlier run of it is forgotten when this peer starts announcing it. A
+peer still running the statechart stops it when another departs, since the nodes that peer
+ticks never change again: Giskard aborts the goal of a client that left, and a
+`GiskardPeerExecutor` raises a `PeerLeftStatechartError` once Giskard left.
+
+A `CancelStatechart` ticked by every framework ends every copy, each in its own tick; one
+that only Giskard ticks ends the goal, whose abort the coraplex peer raises. A
+`GiskardPeerExecutor` whose run ends before Giskard's result, because its tick raised or a
+peer left, cancels the goal, so Giskard does not move the robot for a statechart nobody
+ticks any more.
+
 ## Handling failures
 
 A `FailureHandlingNode` is attached to the node it observes: it starts once that node failed and

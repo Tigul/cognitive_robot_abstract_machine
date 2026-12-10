@@ -122,6 +122,16 @@ class GiskardActionClient:
                 f"Waiting for {self.action_name} server..."
             )
 
+    def cancel_running_goal(self) -> None:
+        """
+        Ask the server to cancel the goal sent last, if it accepted it and has not
+        answered it yet; a goal it accepts later is canceled on acceptance.
+        """
+        with self._current_goal_lock:
+            self._current_goal_id = None
+            if self._goal_handle is not None:
+                self._goal_handle.cancel_goal_async()
+
     def close(self) -> None:
         """
         Withdraw the action client from the ROS graph, so that its node can be

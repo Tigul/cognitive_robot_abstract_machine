@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
+from uuid import UUID
 
 from giskardpy.exceptions import (
     GiskardException,
@@ -196,6 +197,36 @@ class ClientDisconnectedError(InterruptedExecutionException):
 
     def suggest_correction(self) -> str:
         return "Restart the client and send the goal again."
+
+
+@dataclass(kw_only=True)
+class PeerLeftStatechartError(InterruptedExecutionException):
+    """
+    Raised when peers that announced that they run a statechart with this client stopped
+    announcing it, so the nodes they tick never change again.
+    """
+
+    statechart_id: UUID
+    """
+    The statechart the peers left.
+    """
+
+    peers: list[Sender]
+    """
+    The peers that left.
+    """
+
+    def error_message(self) -> str:
+        names = ", ".join(
+            f"'{peer.node_name}' (process {peer.process_id})" for peer in self.peers
+        )
+        return f"The peers {names} stopped running statechart {self.statechart_id}."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check whether the processes of these peers died or are too busy to announce "
+            "themselves, then run the statechart again."
+        )
 
 
 @dataclass(kw_only=True)

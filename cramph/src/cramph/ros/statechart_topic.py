@@ -22,12 +22,18 @@ from krrood_synchronization.ros.topic_connection import SharedTopicConnection
 
 class StatechartTopicName(StrEnum):
     """
-    The topics statechart updates travel on.
+    The topics shared by the peers of every statechart.
     """
 
     UPDATES = "/cramph/statechart_updates"
     """
     The topic the updates of every statechart travel on.
+    """
+
+    PRESENCE = "/cramph/statechart_presence"
+    """
+    The topic every peer announces the statecharts it runs on, see
+    :class:`~cramph.ros.statechart_presence.StatechartPresence`.
     """
 
 
