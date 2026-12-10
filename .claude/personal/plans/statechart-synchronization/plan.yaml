@@ -79,7 +79,7 @@ items:
 
     '
 - id: giskard-and-executor-as-peers
-  title: Giskard and the plan executor synchronize as peers
+  title: 'Statechart peers: partitioned ticking, cancellation, shared clock, inspector on the topic'
   branch: statechart-sync/giskard-and-executor-as-peers
   pull_request_number: 29
   repository: Tigul/cognitive_robot_abstract_machine
@@ -88,14 +88,7 @@ items:
   - statechart-synchronizer
   status: in progress
   session: local session a5274d5e-6c0e-4884-871b-4b64149a55e5
-  notes: 'Child choices become structure changes by the structure owner on the synchronizer;
-    the side topic, first_node_index and waiting-for-child feedback go. Giskard applies the
-    client''s updates between ticks, so failure handling that inserts nodes works there. Only
-    the structure owner chooses or gives up (#1058 finding 8). #1057 bugs: abort reason hidden
-    by a failed state update, a choice naming a node that never joined. Inspector split off
-    (user, 2026-12-08). Labels: api-break.
-
-    '
+  notes: 'Grown to the rest of the plan (user, 2026-12-10): partitioned ticking (coraplex ticks its own nodes on the robot, Giskard only motion nodes; cross-peer conditions read life cycle and observation, one message late), the inspector on the topic, cancellation and peer liveness, a common history clock. Done before: child choices as change blocks, whole blocks read per framework, tick owners, the synchronizer role split. Promoted once cram2#1141 lands. Labels: api-break, new-feature, bug-fix.'
 - id: partitioned-ticking
   title: Each peer ticks only the nodes it owns
   branch: null
@@ -103,14 +96,8 @@ items:
   track: peers
   depends_on:
   - giskard-and-executor-as-peers
-  status: not started
-  notes: 'Each peer compiles and ticks the nodes it owns and reads the mirrored states of
-    other peers'' nodes (perception runs its own tick loop, user 2026-11-16). First case
-    (user, 2026-12-09): coraplex ticks the node choosing its child of a Giskard goal,
-    replacing the client''s claim_choosing_nodes and its choosing in the feedback callback.
-    Open: restrict conditions across peers to life cycle states rather than observations.
-
-    '
+  status: in progress
+  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR.'
 - id: peer-liveness-and-cancellation
   title: Notice a peer that left, and cancel across peers
   branch: null
@@ -118,12 +105,8 @@ items:
   track: peers
   depends_on:
   - partitioned-ticking
-  status: deferred
-  notes: 'Deferred until a third framework actually joins. What happens to the nodes of a
-    peer that left (fail them, end the statechart), and how a CancelStatechart reaches every
-    peer.
-
-    '
+  status: in progress
+  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR. Covers both: a peer that leaves cancels the statechart on the others, and a CancelStatechart reaches every peer.'
 - id: merged-history-clock
   title: Merge the state histories of all peers on a common clock
   branch: null
@@ -131,11 +114,8 @@ items:
   track: peers
   depends_on:
   - partitioned-ticking
-  status: deferred
-  notes: 'Deferred until a third framework actually joins. Each peer counts its own ticks,
-    so a combined history and Gantt chart need a common clock such as ROS time.
-
-    '
+  status: in progress
+  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR.'
 - id: generic-modification-log
   title: One generic modification log for the world and the statechart
   branch: null
@@ -157,14 +137,7 @@ items:
   track: synchronizer
   depends_on:
   - statechart-synchronizer
-  status: not started
+  status: in progress
   recommended_model: opus
-  notes: 'Split off giskard-and-executor-as-peers (user, 2026-12-08). The inspector follows
-    the statechart topic instead of the action feedback. It needs the full structure of a
-    statechart it joins mid-run, for example from a fetch service like the world''s. Then
-    the feedback drops STATECHART, CHANGE_BLOCKS, NODE_STATES and GOAL_ID, and #1057''s stopgaps
-    go (ichumuh''s #1057 finding on the inspector applying states of a goal whose structure
-    it never received). Labels: api-break.
-
-    '
+  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR.'
 landed_item_count: 7
