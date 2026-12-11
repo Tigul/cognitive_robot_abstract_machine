@@ -718,9 +718,8 @@ framework builds every node.
 A statechart is handed to another process in its document, which holds the blocks but no node
 states. The handing copy marks the hand-over (`mark_handed_over`), which names the position
 of its stream the document covers and publishes the states of its nodes anew with its next
-update; the copy read from the document records that position as applied. Before it ticks,
-the handing copy waits until an update of the other copy arrived
-(`has_heard_from_another_copy`), so that its own updates reach a copy that follows them.
+update; the copy read from the document records that position as applied. How the document
+reaches the other processes, and when they start ticking, is the run protocol below.
 
 #### Ticking a statechart in several processes
 
@@ -792,14 +791,44 @@ other peers that announced the statechart while this peer ran it,
 or shortly before, but not within `timeout`; a peer that never announced it is never named,
 and one that left an earlier run of it is forgotten when this peer starts announcing it. A
 peer still running the statechart stops it when another departs, since the nodes that peer
-ticks never change again: Giskard aborts the goal of a client that left, and a
-`GiskardPeerExecutor` raises a `PeerLeftStatechartError` once Giskard left.
+ticks never change again: Giskard aborts the goal of a client that left, and every peer of
+a run raises a `PeerLeftStatechartError` once another left.
 
 A `CancelStatechart` ticked by every framework ends every copy, each in its own tick; one
-that only Giskard ticks ends the goal, whose abort the coraplex peer raises. A
-`GiskardPeerExecutor` whose run ends before Giskard's result, because its tick raised or a
-peer left, cancels the goal, so Giskard does not move the robot for a statechart nobody
-ticks any more.
+that only Giskard ticks ends Giskard's copy, whose end the initiator then waits for.
+
+#### Running one statechart in several processes
+
+One process, the initiator, runs a statechart together with one peer of every other
+framework that ticks nodes of it, such as Giskard for the motion nodes and RoboKudo for
+perception (`cramph.statechart_run`). The messages of a run travel on one channel, on ROS
+the topic `StatechartTopicName.RUNS` relative to the namespace of the node
+(`StatechartRunTopic`), so only the peers of one robot run a statechart together:
+
+1. The `StatechartRunInitiator` offers the document of the statechart its executor compiled
+   (`StatechartRunOffer`), naming the frameworks it needs, the position its document covers
+   (`mark_handed_over`) and the positions of the other streams its process holds, such as
+   its world. It offers it again every `offer_repeat_period` until every framework answered.
+2. Every `StatechartRunParticipant` of a needed framework waits for those positions, reads
+   the document as its framework and compiles it (`prepare`), then accepts
+   (`StatechartRunAcceptance`); one that is busy or fails to prepare refuses
+   (`StatechartRunRefusal`), with the error.
+3. Once one peer of every framework accepted, the initiator starts the run
+   (`StatechartRunStart`), naming the peers that take part; a peer it does not name runs
+   nothing. A refusal, a framework nobody answers for within `answer_timeout`
+   (`MissingPeersError`) and a second peer of one framework (`SeveralPeersOfOneFrameworkError`)
+   cancel the run (`StatechartRunCancellation`) and raise.
+4. Every copy ticks its own nodes until it ended. Every peer of a run announces it, see
+   above, and checks before each tick whether the run was cancelled or a peer left
+   (`RunInterruption`).
+5. Every participant reports its end (`StatechartRunEnd`), with the last change it published
+   of each stream and the error its run failed with. The initiator waits for every end and
+   for its copy to catch up with those changes, ticks once more and raises the first error,
+   rebuilt against its world. A failure of the initiator cancels the run instead.
+
+A `TickingParticipant` takes part by ticking its copy with an executor, as a framework without
+a control loop of its own does; Giskard's motion server takes part with its control loop, beside
+the goals of its action, see `giskardpy/doc/motion_statecharts.md`.
 
 ## Handling failures
 

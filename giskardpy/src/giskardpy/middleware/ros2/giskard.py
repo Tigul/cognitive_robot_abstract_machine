@@ -20,6 +20,7 @@ from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
 from cramph.ros.statechart_fetching import StatechartFetchServer
 from cramph.ros.statechart_presence import StatechartPresence
+from cramph.ros.statechart_runs import StatechartRunTopic
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from cramph.ros.statechart_topic import (
@@ -160,6 +161,12 @@ class Giskard:
     Serves the whole world to processes that join later.
     """
 
+    statechart_run_topic: StatechartRunTopic | None = field(init=False, default=None)
+    """
+    Carries the offers of the peers of Giskard to run a statechart together, and its
+    answers.
+    """
+
     statechart_fetch_server: StatechartFetchServer | None = field(
         init=False, default=None
     )
@@ -242,24 +249,23 @@ class Giskard:
 
     def create_motion_server(self) -> MotionServer:
         """
-        Build the goal lifecycle around the executor.
+        Build the motion lifecycle around the executor: the goals of the action and the
+        statecharts the peers of Giskard offer on the topics of its namespace.
         """
         world = self.world
         action_server = ActionServerHandler(
             action_name=f"{background_node.get_node().get_name()}/command",
             action_type=JsonAction,
         )
-        client_watchdog = ClientWatchdog(
-            presence=StatechartPresence(
-                node=background_node.get_node(),
-                peer=self.world_synchronizer.origin.sender,
-            ),
-        )
+        sender = self.world_synchronizer.origin.sender
+        self.statechart_run_topic = StatechartRunTopic(node=background_node.get_node())
+        presence = StatechartPresence(node=background_node.get_node(), peer=sender)
+        client_watchdog = ClientWatchdog(presence=presence)
         outgoing_world_updates = OutgoingWorldUpdates(
             world_synchronizer=self.world_synchronizer
         )
         statechart_synchronizer = TickedStatechartSynchronizerOnTopic(
-            sender=self.world_synchronizer.origin.sender,
+            sender=sender,
             topic=StatechartTopic(node=background_node.get_node()),
             required_participants=[self.world_synchronizer],
         )
@@ -277,14 +283,16 @@ class Giskard:
         )
         control_loop = ControlLoop(
             executor=self.executor,
-            action_server=action_server,
-            client_watchdog=client_watchdog,
             feedback_publisher=feedback_publisher,
             inputs=WorldStateInputs(world=world, reapplies_inputs=True),
             cycle_counter=cycle_counter,
             world_updates=world_updates,
         )
         return MotionServer(
+            sender=sender,
+            framework=Framework.GISKARDPY,
+            channel=self.statechart_run_topic,
+            presence=presence,
             executor=self.executor,
             action_server=action_server,
             control_loop=control_loop,
@@ -377,6 +385,8 @@ class Giskard:
         if self.motion_server is not None:
             self.motion_server.client_watchdog.presence.stop()
             self.motion_server.action_server.close()
+        if self.statechart_run_topic is not None:
+            self.statechart_run_topic.close()
         if self.tf_publisher is not None:
             self.tf_publisher.stop()
         if self.viz_marker_publisher is not None:

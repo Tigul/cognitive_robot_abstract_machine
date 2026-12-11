@@ -20,6 +20,7 @@ from typing_extensions import Callable, Any
 
 from giskardpy.middleware.ros2.event_loop_manager import get_event_loop
 from giskardpy.middleware.ros2.exceptions import (
+    GoalRejectedError,
     ActionClientClosedError,
     ExecutionAbortedException,
     ExecutionCanceledException,
@@ -122,16 +123,6 @@ class GiskardActionClient:
                 f"Waiting for {self.action_name} server..."
             )
 
-    def cancel_running_goal(self) -> None:
-        """
-        Ask the server to cancel the goal sent last, if it accepted it and has not
-        answered it yet; a goal it accepts later is canceled on acceptance.
-        """
-        with self._current_goal_lock:
-            self._current_goal_id = None
-            if self._goal_handle is not None:
-                self._goal_handle.cancel_goal_async()
-
     def close(self) -> None:
         """
         Withdraw the action client from the ROS graph, so that its node can be
@@ -209,25 +200,10 @@ class GiskardActionClient:
             :meth:`_receive_feedback`.
         :return: The result of the goal, see :meth:`get_result`.
         :raises ActionClientClosedError: If the client was closed.
-        :raises GoalRequestNotAnsweredError: See :meth:`start_goal`.
-        """
-        self.start_goal(goal=goal, feedback_callback=feedback_callback)
-        return get_event_loop().run_until_complete(self.get_result())
-
-    def start_goal(
-        self, *, goal: Any, feedback_callback: Callable[[Any], None] | None = None
-    ) -> None:
-        """
-        Send `goal` and wait until a server accepted or rejected it; its result arrives
-        in :attr:`result`.
-
-        :param goal: The goal to send.
-        :param feedback_callback: Receives every feedback of the goal, see
-            :meth:`_receive_feedback`.
-        :raises ActionClientClosedError: If the client was closed.
         :raises GoalRequestNotAnsweredError: If no server accepts or rejects the goal
             within :attr:`goal_response_timeout`. The goal is given up, so a server that
             accepts it later has it canceled.
+        :raises GoalRejectedError: If the server rejected the goal.
         """
         goal_response = self.send_goal_async(
             goal=goal, feedback_callback=feedback_callback
@@ -243,6 +219,9 @@ class GiskardActionClient:
             raise GoalRequestNotAnsweredError(
                 action_name=self.action_name, timeout=self.goal_response_timeout
             )
+        if not goal_response.result().accepted:
+            raise GoalRejectedError(action_name=self.action_name)
+        return get_event_loop().run_until_complete(self.get_result())
 
     async def get_result(self):
         """

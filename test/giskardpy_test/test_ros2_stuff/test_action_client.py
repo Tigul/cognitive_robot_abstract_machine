@@ -22,7 +22,10 @@ from typing_extensions import Any, Iterator
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler, GoalOutcome
 from giskardpy.middleware.ros2.action_client import GiskardActionClient
-from giskardpy.middleware.ros2.exceptions import GoalRequestNotAnsweredError
+from giskardpy.middleware.ros2.exceptions import (
+    GoalRejectedError,
+    GoalRequestNotAnsweredError,
+)
 from krrood.patterns.called_positionally import called_positionally
 
 # %% mimics
@@ -439,6 +442,29 @@ def test_a_goal_request_nobody_answers_raises_once_the_response_timeout_passed(
     """
     with pytest.raises(GoalRequestNotAnsweredError):
         client_of_server_never_answering.send_goal(goal=JsonAction.Goal())
+
+
+# %% a goal the server rejects
+
+
+def test_a_goal_the_server_rejects_raises(
+    giskard_command_server: ActionServerHandler,
+) -> None:
+    """
+    A server running a statechart its peers offered rejects goals, which nobody would
+    ever answer.
+    """
+    giskard_command_server.rejects_goals.set()
+    client = GiskardActionClient(
+        node_handle=background_node.get_node(),
+        action_type=JsonAction,
+        action_name=giskard_command_server.action_name,
+    )
+
+    with pytest.raises(GoalRejectedError):
+        client.send_goal(goal=JsonAction.Goal())
+
+    client.close()
 
 
 # %% a goal accepted after its client gave up on it

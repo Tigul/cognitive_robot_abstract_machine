@@ -114,9 +114,17 @@ and its changes on the statechart topic, see the
 [cramph documentation](https://cram2.github.io/cognitive_robot_abstract_machine/cramph/statecharts.html).
 The client follows them there. The action's feedback and result only say how far Giskard
 published its world and statechart changes, so the client knows what to wait for before it
-returns. A `GiskardPeerExecutor`, which coraplex's real-robot executor uses, also ticks the
-nodes of its own framework while Giskard runs the motion nodes. Each peer announces that it
-runs the statechart; one that stops announcing ends the run on the other.
+returns.
+
+Giskard also runs a statechart that its peers in the same ROS namespace offer, such as
+coraplex's real-robot executor, which ticks the nodes of its own framework while Giskard runs
+the motion nodes, see "Running one statechart in several processes" in the cramph
+documentation. Its motion server takes part in such a run as a `StatechartRunParticipant`:
+it waits for the world the statechart was built on, compiles it, runs its control loop until
+its copy ended, and reports its end. It refuses an offer while a goal of its action runs or
+waits, and rejects goals while it runs an offered statechart (`GoalRejectedError` on the
+client). Each peer announces that it runs the statechart; one that stops announcing ends the
+run on the others.
 
 ## Benefits
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from queue import Queue, Empty
+from threading import Event
 from time import sleep
 
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
@@ -143,6 +144,12 @@ class ActionServerHandler:
     Handover of results back to the rclpy executor thread.
     """
 
+    rejects_goals: Event = field(init=False, default_factory=Event)
+    """
+    Set while Giskard runs a statechart its peers offered, so that a goal arriving
+    meanwhile is rejected instead of superseding that run.
+    """
+
     _result_message: Any | None = field(init=False, default=None)
     """
     Result of the currently accepted goal.
@@ -189,8 +196,12 @@ class ActionServerHandler:
     @called_positionally
     def default_goal_callback(self, goal_request: Any) -> GoalResponse:
         """
-        Accept every goal and cancel a running one to make room for the new goal.
+        Accept a goal and cancel a running one to make room for it, unless
+        :attr:`rejects_goals` is set.
         """
+        if self.rejects_goals.is_set():
+            self.loginfo(message="Goal rejected while a statechart of peers runs.")
+            return GoalResponse.REJECT
         if self.goal_handle is not None:
             self.loginfo(
                 message=f"New Goal requested while Goal #{self.goal_id} is being processed. "
@@ -255,6 +266,12 @@ class ActionServerHandler:
         Whether a goal is waiting to be accepted.
         """
         return not self.goal_queue.empty()
+
+    def is_running_goal(self) -> bool:
+        """
+        Whether a goal was accepted and not answered yet.
+        """
+        return self.goal_handle is not None
 
     def send_feedback(self, *, message: Any) -> None:
         """

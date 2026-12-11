@@ -391,12 +391,23 @@ class Executor(ABC):
 
     def compile(self, *, statechart: Statechart) -> None:
         """
-        Takes `statechart` as the one :meth:`execute` runs, names its
-        :attr:`ticking_framework` on it, see
-        :meth:`~cramph.statechart.Statechart.name_ticking_framework`, and tells every
-        extension.
+        Takes `statechart`, see :meth:`take_statechart`, and tells every extension.
 
         :param statechart: The statechart to execute.
+        :raises StatechartOfDifferentContextError: If `statechart` was not built in
+            :attr:`context`.
+        """
+        self.take_statechart(statechart=statechart)
+        for extension in self.extensions:
+            extension.before_compile(executor=self)
+
+    def take_statechart(self, *, statechart: Statechart) -> None:
+        """
+        Take `statechart` as the one :meth:`execute` runs and name its
+        :attr:`ticking_framework` on it, see
+        :meth:`~cramph.statechart.Statechart.name_ticking_framework`, without telling
+        the extensions, so that it can still be changed before it compiles.
+
         :raises StatechartOfDifferentContextError: If `statechart` was not built in
             :attr:`context`.
         """
@@ -404,8 +415,6 @@ class Executor(ABC):
             raise StatechartOfDifferentContextError()
         statechart.name_ticking_framework(framework=self.ticking_framework)
         self.statechart = statechart
-        for extension in self.extensions:
-            extension.before_compile(executor=self)
 
     def _notify_compiled(self) -> None:
         """

@@ -191,15 +191,6 @@ class StreamReceiver:
             last_sequence_number=position.sequence_number - 1,
         )
 
-    @property
-    def publishers_heard_from(self) -> list[MessageOrigin]:
-        """
-        Every publisher a message of which arrived, see :meth:`record_received`, in the
-        order they were first heard from.
-        """
-        with self._reception_lock:
-            return list(self._received_sequence_numbers)
-
     def record_applied(self, *, position: StreamPosition) -> None:
         """
         Remember that everything up to ``position`` was applied.
@@ -433,13 +424,13 @@ class HeldBackMessages:
             it keeps waiting too.
         """
         with self._lock:
-            if not self._messages or not self._has_caught_up_with_all(
+            if not self._messages or not self.has_caught_up_with_all(
                 positions=self._messages[0].required_positions
             ):
                 return None
             return self._messages.pop(0)
 
-    def _has_caught_up_with_all(self, *, positions: list[StreamPosition]) -> bool:
+    def has_caught_up_with_all(self, *, positions: list[StreamPosition]) -> bool:
         """
         :return: Whether some participant caught up with each of ``positions``.
         """

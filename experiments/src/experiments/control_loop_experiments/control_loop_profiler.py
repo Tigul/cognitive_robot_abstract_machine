@@ -13,7 +13,7 @@ from typing_extensions import Self, Any, Callable
 import numpy as np
 
 from cramph.executor import StatechartExecutor
-from giskardpy.middleware.ros2.control_loop import ControlLoop
+from giskardpy.middleware.ros2.control_loop import ActionGoalInterruption, ControlLoop
 from giskardpy.middleware.ros2.feedback_publisher import ActionFeedbackPublisher
 from semantic_digital_twin.input_synchronization import WorldStateInputs
 from cramph.compiled_tick import CompiledTick
@@ -77,7 +77,9 @@ CONTROL_CYCLE_PHASES: tuple[PhaseDefinition, ...] = (
         phase_name="synchronize_inputs",
     ),
     PhaseDefinition(
-        owner=ControlLoop, method_name="raise_if_canceled", phase_name="check_cancel"
+        owner=ActionGoalInterruption,
+        method_name="raise_if_canceled",
+        phase_name="check_cancel",
     ),
     PhaseDefinition(
         owner=StatechartExecutor, method_name="tick", phase_name="executor_tick"

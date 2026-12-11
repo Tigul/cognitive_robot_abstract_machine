@@ -1,0 +1,223 @@
+"""
+Stand-ins for what carries the messages of a statechart run and the updates of its
+copies between processes, and for the presence of the peers, so that running one
+statechart with several frameworks is tested without ROS.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from typing_extensions import Any
+
+from cramph.node import NodeArtifacts, StatechartNode, SucceedsOnObservingTrue
+from cramph.statechart_run import (
+    PeerPresence,
+    RunInterruption,
+    StatechartRunChannel,
+    StatechartRunOffer,
+    TickingParticipant,
+)
+from cramph.statechart_stream import TickedStatechartSynchronizer
+from krrood.adapters.json_serializer import JSONData, to_json
+from krrood.exceptions import DataclassException
+from krrood.symbolic_math import symbolic_math as sm
+from krrood_synchronization.messages import Message, ReceivedMessage, Sender
+
+from .statechart_stream_mimics import FloatVariableTrackerOfAnotherProcess
+
+# %% carrying the messages of a run
+
+
+@dataclass(kw_only=True)
+class StatechartRunBus:
+    """
+    Carries every message one channel sends to the channel of every process, as a topic
+    does, as the JSON a topic carries.
+    """
+
+    channels: list[ChannelOnBus] = field(default_factory=list)
+    """
+    The channel of every process.
+    """
+
+    def deliver(self, *, content: JSONData) -> None:
+        """
+        Hand `content` to every channel, the sending one included.
+        """
+        for channel in list(self.channels):
+            channel.receive(content=json.loads(json.dumps(content)))
+
+
+@dataclass(kw_only=True)
+class ChannelOnBus(StatechartRunChannel):
+    """
+    The channel of one process, connected to the others by :attr:`bus`.
+    """
+
+    bus: StatechartRunBus
+    """
+    Connects the processes.
+    """
+
+    def __post_init__(self) -> None:
+        self.bus.channels.append(self)
+
+    def _transmit(self, *, content: JSONData) -> None:
+        self.bus.deliver(content=content)
+
+
+# %% carrying the updates of the copies
+
+
+@dataclass(kw_only=True)
+class StatechartUpdateBus:
+    """
+    Carries every update a copy publishes to the synchronizers of the other processes,
+    on the thread that publishes it.
+    """
+
+    synchronizers: list[TickedSynchronizerOnBus] = field(default_factory=list)
+    """
+    The synchronizer of every process.
+    """
+
+
+@dataclass(kw_only=True)
+class TickedSynchronizerOnBus(TickedStatechartSynchronizer):
+    """
+    Publishes the updates of the copy its executor ticks to the synchronizers of the
+    other processes on :attr:`bus`.
+    """
+
+    bus: StatechartUpdateBus
+    """
+    Connects the processes.
+    """
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.bus.synchronizers.append(self)
+
+    def publish(self, *, message: Message) -> None:
+        with self.numbering_as_next(message=message):
+            content = json.loads(json.dumps(to_json(message)))
+        for synchronizer in list(self.bus.synchronizers):
+            if synchronizer is self:
+                continue
+            received = ReceivedMessage.from_json(content=content)
+            synchronizer.record_received(position=received.position)
+            synchronizer.receive(received=received)
+
+
+# %% the presence of the peers
+
+
+@dataclass(kw_only=True)
+class PresenceNamingDepartedPeers(PeerPresence):
+    """
+    Tells that the peers in :attr:`departed` left every statechart, and that every other
+    peer stays.
+    """
+
+    departed: list[Sender] = field(default_factory=list)
+    """
+    The peers that left.
+    """
+
+    announced_statechart_ids: set[UUID] = field(default_factory=set)
+    """
+    The statecharts announced now.
+    """
+
+    def start_announcing(self, *, statechart_id: UUID) -> None:
+        self.announced_statechart_ids.add(statechart_id)
+
+    def stop_announcing(self, *, statechart_id: UUID) -> None:
+        self.announced_statechart_ids.discard(statechart_id)
+
+    def departed_peers(self, *, statechart_id: UUID) -> list[Sender]:
+        return list(self.departed)
+
+
+# %% participants of another process
+
+
+@dataclass(kw_only=True)
+class NeverInterrupted(RunInterruption):
+    """
+    Lets a run go on until its statechart ended.
+    """
+
+    def raise_if_interrupted(self) -> None:
+        pass
+
+
+@dataclass(kw_only=True)
+class TickingParticipantOfAnotherProcess(TickingParticipant):
+    """
+    Reads the statechart of an offer as a process that holds none of the variables of
+    the offering one, although the test runs every peer in one process.
+    """
+
+    def _reading_kwargs(self) -> dict[str, Any]:
+        return {
+            **super()._reading_kwargs(),
+            **FloatVariableTrackerOfAnotherProcess().create_kwargs(),
+        }
+
+
+@dataclass(kw_only=True)
+class PreparationFailure(DataclassException):
+    """
+    The error a participant that cannot prepare its copy fails with.
+    """
+
+    def error_message(self) -> str:
+        return "The copy could not be prepared."
+
+    def suggest_correction(self) -> str:
+        return ""
+
+
+@dataclass(kw_only=True)
+class ParticipantFailingToPrepare(TickingParticipantOfAnotherProcess):
+    """
+    Cannot prepare the copy of any statechart it is offered.
+    """
+
+    def prepare(self, *, offer: StatechartRunOffer) -> None:
+        raise PreparationFailure()
+
+
+@dataclass(kw_only=True)
+class RunFailure(DataclassException):
+    """
+    The error a node fails a run with.
+    """
+
+    node_name: str
+    """
+    The node that failed.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.node_name} failed."
+
+    def suggest_correction(self) -> str:
+        return ""
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class NodeFailingWhenStarted(SucceedsOnObservingTrue, StatechartNode):
+    """
+    Raises :class:`RunFailure` once it starts.
+    """
+
+    def build_artifacts(self) -> NodeArtifacts:
+        return NodeArtifacts(observation=sm.Scalar.const_true())
+
+    def on_start(self) -> None:
+        raise RunFailure(node_name=self.name)

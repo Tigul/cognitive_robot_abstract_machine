@@ -1,10 +1,15 @@
 """
-Tests of the goal life cycle of :class:`MotionServer`.
+Tests of the motion life cycle of :class:`MotionServer`: the goals of its action and the
+statecharts its peers offer.
 """
+
+from __future__ import annotations
 
 from cramph.reported_statechart import ReportedNodeStates
 import json
 from dataclasses import dataclass, field
+from threading import Event
+from uuid import UUID, uuid4
 from pathlib import Path
 from typing_extensions import Any
 
@@ -41,7 +46,20 @@ from giskardpy.motion_statechart.debug_expression_publisher import (
     DebugExpressionPublishing,
 )
 from giskardpy.middleware.ros2.world_updates import OutgoingWorldUpdates
-from cramph.exceptions import SelfInStartConditionError
+from cramph.exceptions import (
+    ParticipantBusyError,
+    SelfInStartConditionError,
+    StatechartRunCancelledError,
+)
+from cramph.statechart_run import (
+    StatechartRunAcceptance,
+    StatechartRunCancellation,
+    StatechartRunEnd,
+    StatechartRunMailbox,
+    StatechartRunOffer,
+    StatechartRunRefusal,
+    StatechartRunStart,
+)
 from giskardpy.motion_statechart.graph_node import EndMotion
 from cramph.monitors import CountSimulationTimeSeconds
 from cramph.statechart import Statechart
@@ -59,9 +77,14 @@ from semantic_digital_twin.world_description.world_state_trajectory_plotter impo
 )
 from giskardpy.motion_control import MotionControl, WorldStateTrajectoryRecording
 from cramph.context import StatechartContext
+from cramph.data_types import Framework
 from cramph.executor import ExecutorExtension, StatechartExecutor
 
 
+from ...cramph_test.dataset.statechart_run_mimics import (
+    ChannelOnBus,
+    StatechartRunBus,
+)
 from ...cramph_test.dataset.statechart_stream_mimics import (
     TickedSynchronizerPublishingIntoList,
 )
@@ -126,8 +149,16 @@ class GoalQueueMimic:
     Every feedback message that was published.
     """
 
+    rejects_goals: Event = field(init=False, default_factory=Event)
+    """
+    Set while the server runs a statechart its peers offered.
+    """
+
     def has_goal(self) -> bool:
         return self.goal_json is not None
+
+    def is_running_goal(self) -> bool:
+        return self.goal_msg is not None
 
     def accept_goal(self) -> None:
         self.goal_msg = GoalMessageMimic(goal=self.goal_json)
@@ -154,6 +185,7 @@ class GoalQueueMimic:
 
     def send_result(self) -> None:
         self.sent_results.append(self.result_message)
+        self.goal_msg = None
 
 
 @dataclass(kw_only=True)
@@ -503,6 +535,65 @@ class CycleWatchingClientDisconnector(InputSynchronizer):
         return False
 
 
+@dataclass(kw_only=True)
+class GoalRejectionRecorder(InputSynchronizer):
+    """
+    Records in every control cycle whether the action server rejects goals.
+    """
+
+    action_server: GoalQueueMimic
+    """
+    The action server whose rejection is recorded.
+    """
+
+    rejects_goals_per_cycle: list[bool] = field(default_factory=list)
+    """
+    Whether goals were rejected, per control cycle.
+    """
+
+    def apply(self) -> bool:
+        self.rejects_goals_per_cycle.append(self.action_server.rejects_goals.is_set())
+        return False
+
+
+@dataclass(kw_only=True)
+class CycleWatchingRunCanceler(InputSynchronizer):
+    """
+    Cancels a run after a few control cycles, standing in for the initiator of a run
+    that failed while the motion was going on.
+    """
+
+    initiator: PlanSide
+    """
+    The side that cancels.
+    """
+
+    statechart_id: UUID
+    """
+    The statechart whose run is canceled.
+    """
+
+    cycles_until_cancel: int = 5
+    """
+    How many control cycles to run before canceling.
+    """
+
+    observed_cycles: int = 0
+    """
+    How many control cycles were observed so far.
+    """
+
+    def apply(self) -> bool:
+        self.observed_cycles += 1
+        if self.observed_cycles == self.cycles_until_cancel:
+            self.initiator.channel.send(
+                message=StatechartRunCancellation(
+                    statechart_id=self.statechart_id, sender=self.initiator.sender
+                )
+            )
+        return False
+
+
 @dataclass(kw_only=True, eq=False)
 class StateChangeRecorder(StateChangeCallback):
     """
@@ -600,6 +691,72 @@ class StopObservingTrajectoryPlotter(WorldStateTrajectoryPlotter):
 # %% fixtures
 
 
+@dataclass(kw_only=True)
+class PlanSide:
+    """
+    The peer that offers statecharts to the motion server, on its own channel to the run
+    bus of the server.
+    """
+
+    channel: ChannelOnBus
+    """
+    Carries the offers to the server and its answers back.
+    """
+
+    server: Sender
+    """
+    The peer the motion server is.
+    """
+
+    sender: Sender = field(
+        default_factory=lambda: Sender(node_name="plan", process_id=1)
+    )
+    """
+    The peer the plan side is.
+    """
+
+    def offer(
+        self,
+        *,
+        statechart: Statechart,
+        statechart_position: StreamPosition | None = None,
+        required_positions: list[StreamPosition] | None = None,
+    ) -> StatechartRunMailbox:
+        """
+        Offer `statechart` to the server, and start its run right away.
+
+        :param statechart_position: How far the plan side's copy published, if it did.
+        :return: What the plan side receives about the run.
+        """
+        if statechart_position is None:
+            statechart_position = StreamPosition(
+                origin=MessageOrigin(
+                    sender=self.sender, model_id=statechart.statechart_id
+                )
+            )
+        mailbox = self.channel.follow_run(
+            statechart_id=statechart.statechart_id, receiver=self.sender
+        )
+        self.channel.send(
+            message=StatechartRunOffer(
+                statechart_id=statechart.statechart_id,
+                sender=self.sender,
+                statechart_document=json.dumps(statechart.to_json()),
+                required_frameworks=[Framework.GISKARDPY],
+                statechart_position=statechart_position,
+                required_positions=required_positions or [],
+            )
+        )
+        self.channel.send(
+            message=StatechartRunStart(
+                statechart_id=statechart.statechart_id,
+                sender=self.sender,
+                participants=[self.server],
+            )
+        )
+        return mailbox
+
+
 def create_executor(*additional_extensions: ExecutorExtension) -> StatechartExecutor:
     """
     Build an executor that simulates as fast as possible in an empty world, with
@@ -624,6 +781,18 @@ def feedback_data(message: Any) -> dict:
     return json.loads(message.feedback)
 
 
+def create_motion_statechart(*, seconds: float) -> Statechart:
+    """
+    :return: A motion statechart that ends after `seconds` of simulated time.
+    """
+    motion_statechart = Statechart(context=StatechartContext(world=World()))
+    motion_statechart.add_node(
+        node=(counter := CountSimulationTimeSeconds(seconds=seconds))
+    )
+    motion_statechart.add_node(node=EndMotion.when_true(node=counter))
+    return motion_statechart
+
+
 def create_goal_json(
     seconds: float = 0.5,
     required_position: StreamPosition | None = None,
@@ -636,11 +805,7 @@ def create_goal_json(
     A goal that names no client comes from one that no check recognizes, which is what
     every test that is not about a client leaving wants.
     """
-    motion_statechart = Statechart(context=StatechartContext(world=World()))
-    motion_statechart.add_node(
-        node=(counter := CountSimulationTimeSeconds(seconds=seconds))
-    )
-    motion_statechart.add_node(node=EndMotion.when_true(node=counter))
+    motion_statechart = create_motion_statechart(seconds=seconds)
     if client is None:
         client = Sender(node_name="unwatched_client", process_id=0)
     goal = MotionGoal.from_motion_statechart(
@@ -686,6 +851,11 @@ class MotionServerFixture:
     Publishes the changes of the motion statechart of every goal.
     """
 
+    plan_side: PlanSide
+    """
+    Offers statecharts to the server.
+    """
+
 
 def giskard_statechart_synchronizer() -> TickedSynchronizerPublishingIntoList:
     """
@@ -726,17 +896,16 @@ def motion_server(init_background_node, tmp_path: Path) -> MotionServerFixture:
     control_input = RecordingInputSynchronizer(world=world, executor=executor)
     cycle_counter = CycleCounter()
     client = Sender(node_name="watched_client", process_id=1)
+    giskard = Sender(node_name="giskard", process_id=0)
     client_presence = StatechartPresence(
         node=background_node.get_node(),
-        peer=Sender(node_name="giskard", process_id=0),
+        peer=giskard,
         topic_name=unique_topic(scenario="motion_server_presence"),
         clock=SteppingClock(),
     )
     client_watchdog = ClientWatchdog(presence=client_presence)
     control_loop = ControlLoop(
         executor=executor,
-        action_server=action_server,
-        client_watchdog=client_watchdog,
         feedback_publisher=feedback_publisher,
         inputs=WorldStateInputs(world=world, synchronizers=[control_input]),
         cycle_counter=cycle_counter,
@@ -744,7 +913,12 @@ def motion_server(init_background_node, tmp_path: Path) -> MotionServerFixture:
         command_publishers=[command_publisher],
     )
     idle_input = RecordingInputSynchronizer(world=world, executor=executor)
+    run_bus = StatechartRunBus()
     server = MotionServer(
+        sender=giskard,
+        framework=Framework.GISKARDPY,
+        channel=ChannelOnBus(bus=run_bus),
+        presence=client_presence,
         executor=executor,
         action_server=action_server,
         control_loop=control_loop,
@@ -775,6 +949,7 @@ def motion_server(init_background_node, tmp_path: Path) -> MotionServerFixture:
         trajectory_recording=trajectory_recording,
         cycle_counter=cycle_counter,
         statechart_synchronizer=statechart_synchronizer,
+        plan_side=PlanSide(channel=ChannelOnBus(bus=run_bus), server=giskard),
     )
 
 
@@ -1782,3 +1957,153 @@ class TestClientDisconnect:
         motion_server.motion_server.run_idle_cycle()
 
         assert motion_server.motion_server.client_watchdog.watched_goal is None
+
+
+# %% statecharts offered by peers
+
+
+def answer_of(
+    *,
+    mailbox: StatechartRunMailbox,
+    message_type: type[StatechartRunRefusal] | type[StatechartRunEnd],
+    motion_server: MotionServerFixture,
+) -> Exception | None:
+    """
+    :return: The error the one answer of `message_type` the server sent reports,
+        rebuilt; ``None`` for an end without error.
+    """
+    [answer] = mailbox.received(message_type=message_type)
+    report = answer.reason if isinstance(answer, StatechartRunRefusal) else answer.error
+    if report is None:
+        return None
+    return report.to_exception(
+        statechart_id=mailbox.statechart_id,
+        peer=answer.sender,
+        world=motion_server.executor.context.world,
+    )
+
+
+class TestOfferedStatecharts:
+    """
+    The motion server runs a statechart its peers offer together with them, beside the
+    goals of its action.
+    """
+
+    def test_an_offered_statechart_runs_to_its_end(
+        self, *, motion_server: MotionServerFixture
+    ) -> None:
+        mailbox = motion_server.plan_side.offer(
+            statechart=create_motion_statechart(seconds=0.5)
+        )
+
+        motion_server.motion_server.run_idle_cycle()
+
+        assert len(mailbox.received(message_type=StatechartRunAcceptance)) == 1
+        assert (
+            answer_of(
+                mailbox=mailbox,
+                message_type=StatechartRunEnd,
+                motion_server=motion_server,
+            )
+            is None
+        )
+        assert motion_server.executor.statechart.is_ended()
+
+    def test_the_end_of_a_run_names_how_far_the_server_published(
+        self, *, motion_server: MotionServerFixture
+    ) -> None:
+        mailbox = motion_server.plan_side.offer(
+            statechart=create_motion_statechart(seconds=0.5)
+        )
+
+        motion_server.motion_server.run_idle_cycle()
+
+        [end] = mailbox.received(message_type=StatechartRunEnd)
+        assert end.published_positions == [
+            motion_server.statechart_synchronizer.latest_published_position
+        ]
+
+    def test_an_offer_whose_world_never_arrives_is_refused(
+        self, *, motion_server: MotionServerFixture
+    ) -> None:
+        motion_server.motion_server.world_update_timeout = 0.1
+        mailbox = motion_server.plan_side.offer(
+            statechart=create_motion_statechart(seconds=0.5),
+            required_positions=[
+                StreamPosition(
+                    origin=MessageOrigin(sender=motion_server.plan_side.sender),
+                    sequence_number=3,
+                )
+            ],
+        )
+
+        motion_server.motion_server.run_idle_cycle()
+
+        assert isinstance(
+            answer_of(
+                mailbox=mailbox,
+                message_type=StatechartRunRefusal,
+                motion_server=motion_server,
+            ),
+            RequiredWorldUpdateNotReceivedError,
+        )
+
+    def test_an_offer_while_a_goal_waits_is_refused(
+        self, *, motion_server: MotionServerFixture
+    ) -> None:
+        motion_server.action_server.goal_json = create_goal_json()
+
+        mailbox = motion_server.plan_side.offer(
+            statechart=create_motion_statechart(seconds=0.5)
+        )
+
+        assert isinstance(
+            answer_of(
+                mailbox=mailbox,
+                message_type=StatechartRunRefusal,
+                motion_server=motion_server,
+            ),
+            ParticipantBusyError,
+        )
+
+    def test_goals_are_rejected_only_while_an_offered_statechart_runs(
+        self, *, motion_server: MotionServerFixture
+    ) -> None:
+        recorder = GoalRejectionRecorder(
+            world=motion_server.executor.context.world,
+            action_server=motion_server.action_server,
+        )
+        motion_server.control_loop.inputs.synchronizers.append(recorder)
+        motion_server.plan_side.offer(statechart=create_motion_statechart(seconds=0.5))
+
+        motion_server.motion_server.run_idle_cycle()
+
+        assert recorder.rejects_goals_per_cycle
+        assert all(recorder.rejects_goals_per_cycle)
+        assert not motion_server.action_server.rejects_goals.is_set()
+
+    def test_a_canceled_run_stops_the_motion(
+        self, *, motion_server: MotionServerFixture
+    ) -> None:
+        canceler = CycleWatchingRunCanceler(
+            world=motion_server.executor.context.world,
+            initiator=motion_server.plan_side,
+            statechart_id=uuid4(),
+        )
+        motion_server.control_loop.inputs.synchronizers.append(canceler)
+        mailbox = motion_server.plan_side.offer(
+            statechart=create_motion_statechart(seconds=1000.0)
+        )
+        canceler.statechart_id = mailbox.statechart_id
+
+        motion_server.motion_server.run_idle_cycle()
+
+        assert isinstance(
+            answer_of(
+                mailbox=mailbox,
+                message_type=StatechartRunEnd,
+                motion_server=motion_server,
+            ),
+            StatechartRunCancelledError,
+        )
+        assert motion_server.command_publisher.stop_count >= 1

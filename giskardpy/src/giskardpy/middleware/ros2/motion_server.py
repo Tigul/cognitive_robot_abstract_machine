@@ -1,6 +1,6 @@
 """
-The server that accepts motion goals over ROS, runs them in the control loop of Giskard
-and answers each of them.
+The server that runs motions in the control loop of Giskard: the goals of its action,
+answering each of them, and the statecharts its peers offer to run together.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import json
 import time
 import traceback
 from dataclasses import dataclass, field
+from datetime import timedelta
 from threading import Event, Thread
 from typing_extensions import Any
 
@@ -18,12 +19,18 @@ from json_msgs.action import JsonAction
 from cramph.executor import StatechartExecutor
 from cramph.executor import RealTimePacer
 from cramph.node import ReadingFramework
+from cramph.statechart import Statechart
+from cramph.statechart_run import (
+    RunInterruption,
+    StatechartRunOffer,
+    StatechartRunParticipant,
+)
 from cramph.statechart_stream import TickedStatechartSynchronizer
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
 from cramph.ros.statechart_presence import PeerAnnouncement
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog
-from giskardpy.middleware.ros2.control_loop import ControlLoop
+from giskardpy.middleware.ros2.control_loop import ActionGoalInterruption, ControlLoop
 from giskardpy.middleware.ros2.cycle_counter import CycleCounter
 from giskardpy.middleware.ros2.exceptions import (
     ClientDisconnectedError,
@@ -61,13 +68,13 @@ from semantic_digital_twin.world import World
 
 
 @dataclass(kw_only=True)
-class MotionServer:
+class MotionServer(StatechartRunParticipant):
     """
-    The goal lifecycle of Giskard.
+    The motion lifecycle of Giskard.
 
-    While idle, the server keeps the world in sync with the outside and waits for a
-    goal. An accepted goal is parsed, executed by the control loop and always answered,
-    even if it fails.
+    While idle, the server keeps the world in sync with the outside and waits for a goal
+    of its action or a statechart its peers offer. An accepted goal is parsed, executed
+    by the control loop and always answered, even if it fails.
     """
 
     executor: StatechartExecutor
@@ -167,7 +174,12 @@ class MotionServer:
     Set by :meth:`stop` to make :meth:`live` return after its current idle cycle.
     """
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """
+        Take part in the runs offered on :attr:`channel`, and pace the idle loop to
+        :attr:`idle_frequency`.
+        """
+        super().__post_init__()
         self.idle_pacer = RealTimePacer()
         self.idle_pacer.target_frequency = self.idle_frequency
 
@@ -225,18 +237,25 @@ class MotionServer:
 
     def run_idle_cycle(self) -> None:
         """
-        Apply everything that happened outside of Giskard and execute a goal if one is
-        waiting.
+        Apply everything that happened outside of Giskard, then execute a goal if one is
+        waiting, or else take part in a run its peers offered; goals arriving during
+        such a run are rejected.
         """
         if self.world.world_is_being_modified:
             return
         self.world_updates.apply_all()
         self.inputs.synchronize_and_announce()
         self.cycle_counter.tick()
-        if not self.action_server.has_goal():
+        if self.action_server.has_goal():
+            self.action_server.accept_goal()
+            self.execute_goal()
             return
-        self.action_server.accept_goal()
-        self.execute_goal()
+        offered_run = self.take_next_offered_run(timeout=timedelta(0))
+        if offered_run is None:
+            return
+        self.action_server.rejects_goals.set()
+        self.take_part(offered_run=offered_run)
+        self.action_server.rejects_goals.clear()
 
     # %% executing goals
 
@@ -247,9 +266,7 @@ class MotionServer:
         A goal that fails before its statechart compiled reports no states and has no
         trajectory to plot.
         """
-        self.executor.statechart = None
-        self.trajectory_recording.start_trajectory(executor=self.executor)
-        self.outgoing_world_updates.start_goal()
+        self.start_motion()
         error: Exception | None = None
         debug_output = DebugOutput()
         try:
@@ -266,7 +283,12 @@ class MotionServer:
                 required_position=goal.required_position
             )
             self.compile_goal(goal=goal)
-            self.control_loop.run()
+            self.control_loop.run(
+                interruption=ActionGoalInterruption(
+                    action_server=self.action_server,
+                    client_watchdog=self.client_watchdog,
+                )
+            )
         except Exception as exception:
             if not (
                 isinstance(exception, DataclassException)
@@ -276,6 +298,15 @@ class MotionServer:
             error = exception
         finally:
             self.finish_goal(error=error, debug_output=debug_output)
+
+    def start_motion(self) -> None:
+        """
+        Forget the motion statechart of the previous motion, and count only what is
+        recorded and published from now on as part of the next one.
+        """
+        self.executor.statechart = None
+        self.trajectory_recording.start_trajectory(executor=self.executor)
+        self.outgoing_world_updates.start_goal()
 
     def wait_for_required_world_updates(
         self, *, required_position: StreamPosition | None
@@ -323,37 +354,47 @@ class MotionServer:
 
     def compile_goal(self, *, goal: MotionGoal) -> None:
         """
-        Turn the goal message into a compiled motion statechart, read as the framework
-        of the context of :attr:`executor`: the nodes another framework ticks become
-        stand-ins, see :class:`~cramph.node.ReadingFramework`.
-
-        The client's changes the goal covers count as applied, see
-        :attr:`MotionGoal.statechart_position`.
+        Turn the goal message into a compiled motion statechart, see
+        :meth:`compile_motion_statechart`.
         """
         background_node.get_node().get_logger().info(
             f"Parsing goal #{self.action_server.goal_id} message."
         )
+        self.compile_motion_statechart(
+            motion_statechart=goal.parse_motion_statechart(
+                context=self.executor.context, **self.reading_kwargs()
+            ),
+            debug_output=goal.debug_output,
+        )
+        background_node.get_node().get_logger().info("Done parsing goal message.")
+
+    def reading_kwargs(self) -> dict[str, Any]:
+        """
+        :return: The keyword arguments a motion statechart is read with: the entities of
+            the world, and, if the context of :attr:`executor` names a framework,
+            reading as that framework, so that the nodes another framework ticks become
+            stand-ins, see :class:`~cramph.node.ReadingFramework`.
+        """
         tracker = WorldEntityWithIDKwargsTracker.from_world(world=self.world)
         kwargs = tracker.create_kwargs()
         kwargs["world"] = self.world
         framework = self.executor.context.framework
         if framework is not None:
             kwargs.update(ReadingFramework(reader=framework).create_kwargs())
-        motion_statechart = goal.parse_motion_statechart(
-            context=self.executor.context, **kwargs
-        )
+        return kwargs
+
+    def compile_motion_statechart(
+        self, *, motion_statechart: Statechart, debug_output: DebugOutput
+    ) -> None:
+        """
+        Compile `motion_statechart` with :attr:`executor`, producing what `debug_output`
+        asks for.
+        """
         self.debug_expression_publishing.publishes_markers = (
-            goal.debug_output.publishes_expression_markers
+            debug_output.publishes_expression_markers
         )
-        self.trajectory_recording.appends_every_tick = (
-            goal.debug_output.plots_trajectory
-        )
+        self.trajectory_recording.appends_every_tick = debug_output.plots_trajectory
         self.executor.compile(statechart=motion_statechart)
-        if goal.statechart_position is not None:
-            self.statechart_synchronizer.record_applied(
-                position=goal.statechart_position
-            )
-        background_node.get_node().get_logger().info("Done parsing goal message.")
 
     def write_trajectory_plot(self) -> None:
         """
@@ -386,18 +427,25 @@ class MotionServer:
         """
         try:
             self.client_watchdog.stop_watching()
-            self.control_loop.stop()
+            self.stop_motion()
             if debug_output.plots_trajectory:
                 self.write_trajectory_plot()
-            if self.executor.statechart is not None:
-                self.executor.statechart.cleanup_nodes()
-                self.statechart_synchronizer.publish_changes(
-                    tick_count=self.executor.tick_count
-                )
             self.feedback_publisher.publish()
         finally:
             self.action_server.result_message = self.create_result(error=error)
             self.action_server.send_result()
+
+    def stop_motion(self) -> None:
+        """
+        Stop the robot, clean up the motion statechart and publish its final changes.
+        """
+        self.control_loop.stop()
+        if self.executor.statechart is None:
+            return
+        self.executor.statechart.cleanup_nodes()
+        self.statechart_synchronizer.publish_changes(
+            tick_count=self.executor.tick_count
+        )
 
     def create_result(self, *, error: Exception | None) -> JsonAction.Result:
         """
@@ -457,3 +505,54 @@ class MotionServer:
         if self.executor.statechart is None:
             return {}
         return self.feedback_publisher.create_published_positions()
+
+    # %% running statecharts offered by peers
+
+    @property
+    def is_busy(self) -> bool:
+        """
+        Also busy while a goal of the action waits or runs, see
+        :attr:`StatechartRunParticipant.is_busy`.
+        """
+        return (
+            super().is_busy
+            or self.action_server.has_goal()
+            or self.action_server.is_running_goal()
+        )
+
+    def prepare(self, *, offer: StatechartRunOffer) -> None:
+        """
+        :raises RequiredWorldUpdateNotReceivedError: If a change of the world the
+            statechart builds on does not arrive within :attr:`world_update_timeout`.
+        :raises RequiredWorldUpdateNotAppliedError: If an update of the world could not
+            be applied.
+        """
+        self.start_motion()
+        for position in offer.required_positions:
+            self.wait_for_required_world_updates(required_position=position)
+        self.compile_motion_statechart(
+            motion_statechart=Statechart.from_json(
+                data=json.loads(offer.statechart_document),
+                context=self.executor.context,
+                **self.reading_kwargs(),
+            ),
+            debug_output=DebugOutput(),
+        )
+        self.statechart_synchronizer.record_applied(position=offer.statechart_position)
+
+    def run(self, *, interruption: RunInterruption) -> None:
+        self.control_loop.run(interruption=interruption)
+
+    def end_run(self) -> list[StreamPosition]:
+        self.stop_motion()
+        world_position = self.outgoing_world_updates.published_position_of_goal()
+        statechart_position = (
+            self.statechart_synchronizer.latest_published_position
+            if self.statechart_synchronizer.published_sequence_number > 0
+            else None
+        )
+        return [
+            position
+            for position in (world_position, statechart_position)
+            if position is not None
+        ]

@@ -39,6 +39,13 @@ class StatechartTopicName(StrEnum):
     :class:`~cramph.ros.statechart_presence.StatechartPresence`.
     """
 
+    RUNS = "cramph/statechart_runs"
+    """
+    The topic the messages about running statecharts together travel on, relative to
+    the namespace of the node, so that only the peers of one robot run a statechart
+    together, see :class:`~cramph.ros.statechart_runs.StatechartRunTopic`.
+    """
+
 
 @dataclass(kw_only=True)
 class StatechartTopic(SharedTopicConnection):

@@ -16,8 +16,6 @@ import pytest
 from cramph.executor import NoPacing
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.command_publishing import CommandPublisher
-from cramph.ros.statechart_presence import StatechartPresence
-from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.control_loop import ControlLoop
 from giskardpy.middleware.ros2.exceptions import (
     GiskardWorldUpdateNotReceivedError,
@@ -53,6 +51,7 @@ from giskardpy.motion_control import MotionControl
 from cramph.context import StatechartContext
 from cramph.executor import StatechartExecutor
 
+from ...cramph_test.dataset.statechart_run_mimics import NeverInterrupted
 from .test_motion_server import giskard_statechart_synchronizer
 
 # %% mimics of the synchronizers
@@ -364,7 +363,7 @@ class TestClientWorldUpdates:
 @dataclass(kw_only=True)
 class GoalQueueStub:
     """
-    Stands in for the action server of a control loop that is never canceled.
+    Stands in for the action server of a goal that runs and is never canceled.
     """
 
     action_name: str = "world_updates"
@@ -384,6 +383,9 @@ class GoalQueueStub:
 
     def is_cancel_requested(self) -> bool:
         return False
+
+    def is_running_goal(self) -> bool:
+        return True
 
     def send_feedback(self, *, message: Any) -> None:
         self.feedback_messages.append(message)
@@ -508,13 +510,6 @@ def control_loop(init_background_node) -> ControlLoopFixture:
     fixture = ControlLoopFixture(
         control_loop=ControlLoop(
             executor=executor,
-            action_server=action_server,
-            client_watchdog=ClientWatchdog(
-                presence=StatechartPresence(
-                    node=background_node.get_node(),
-                    peer=Sender(node_name="giskard", process_id=0),
-                )
-            ),
             feedback_publisher=ActionFeedbackPublisher(
                 executor=executor,
                 action_server=action_server,
@@ -557,7 +552,7 @@ class TestRealWorldUpdatesDuringAMotion:
         control_loop.remote_world.notify_state_change()
         assert control_loop.wait_until_buffered(count=1)
 
-        control_loop.control_loop.run_cycle()
+        control_loop.control_loop.run_cycle(interruption=NeverInterrupted())
 
         assert control_loop.moving_connection.position == pytest.approx(
             0.42, abs=1e-9
@@ -572,7 +567,7 @@ class TestRealWorldUpdatesDuringAMotion:
         """
         with control_loop.controlled_world.modify_world():
             with pytest.raises(WorldModelModifiedDuringMotionError):
-                control_loop.control_loop.run_cycle()
+                control_loop.control_loop.run_cycle(interruption=NeverInterrupted())
 
     def test_a_model_modification_terminates_the_motion_before_it_is_applied(
         self, *, control_loop: ControlLoopFixture
@@ -595,7 +590,7 @@ class TestRealWorldUpdatesDuringAMotion:
         )
 
         with pytest.raises(WorldModelModifiedDuringMotionError):
-            control_loop.control_loop.run()
+            control_loop.control_loop.run(interruption=NeverInterrupted())
 
         assert (
             len(control_loop.controlled_world.kinematic_structure_entities)
@@ -657,13 +652,6 @@ def local_control_loop(init_background_node) -> ControlLoop:
     action_server = GoalQueueStub()
     return ControlLoop(
         executor=executor,
-        action_server=action_server,
-        client_watchdog=ClientWatchdog(
-            presence=StatechartPresence(
-                node=background_node.get_node(),
-                peer=Sender(node_name="giskard", process_id=0),
-            )
-        ),
         feedback_publisher=ActionFeedbackPublisher(
             executor=executor,
             action_server=action_server,
@@ -699,6 +687,6 @@ class TestModelChangesOfTheMotionItself:
                 connection=FixedConnection(parent=world.root, child=carried_body)
             )
 
-        local_control_loop.run_cycle()
+        local_control_loop.run_cycle(interruption=NeverInterrupted())
 
         assert publisher.calls == [CommandPublisherRecordingCalls.publish.__name__]

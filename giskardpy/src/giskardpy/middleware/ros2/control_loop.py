@@ -1,8 +1,14 @@
+"""
+The control loop of Giskard, which runs a compiled motion statechart until it ends, and
+what interrupts the run of an action goal.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 from cramph.executor import StatechartExecutor
+from cramph.statechart_run import RunInterruption
 from giskardpy.middleware.ros2.action_server import ActionServerHandler
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog
 from giskardpy.middleware.ros2.command_publishing import CommandPublisher
@@ -19,18 +25,14 @@ from giskardpy.motion_control import MotionControl
 from semantic_digital_twin.world import World
 
 
+# %% interrupting an action goal
+
+
 @dataclass(kw_only=True)
-class ControlLoop:
+class ActionGoalInterruption(RunInterruption):
     """
-    Runs a compiled motion statechart until it ends.
-
-    Every cycle reads the inputs of the robot, ticks the controller and sends the
-    resulting velocities back to the robot.
-    """
-
-    executor: StatechartExecutor
-    """
-    Computes the next command from the motion statechart.
+    Interrupts the run of an action goal that its client canceled, that a new goal
+    superseded, or whose client is gone.
     """
 
     action_server: ActionServerHandler
@@ -38,87 +40,18 @@ class ControlLoop:
     The action server the running goal belongs to; polled for cancel requests.
     """
 
-    feedback_publisher: ActionFeedbackPublisher
-    """
-    Reports the state of the motion statechart to the action client.
-    """
-
-    inputs: WorldStateInputs
-    """
-    Writes the state of the robot into the world at the start of every cycle.
-    """
-
-    cycle_counter: CycleCounter
-    """
-    Ticked at the end of every cycle, shared with the idle loop of the motion server.
-    """
-
     client_watchdog: ClientWatchdog
     """
     Watches the client of the running goal; polled for its disconnect.
     """
 
-    world_updates: IncomingWorldUpdates
-    """
-    Delivers the world updates of other processes at the start of every cycle.
-
-    State updates are applied right away; a model change would invalidate the compiled
-    motion statechart, so it terminates the motion and is applied by the idle loop
-    instead.
-    """
-
-    command_publishers: list[CommandPublisher] = field(default_factory=list)
-    """
-    Sends the computed velocities to the robot at the end of every cycle.
-    """
-
-    @property
-    def world(self) -> World:
-        return self.executor.context.world
-
-    def run(self) -> None:
+    def raise_if_interrupted(self) -> None:
         """
-        Run cycles until the motion statechart reaches an end motion.
-
         :raises ExecutionCanceledException: If the goal was canceled.
         :raises ClientDisconnectedError: If the client of the goal disconnected.
         """
-        while True:
-            self.run_cycle()
-            if self.executor.statechart.is_ended():
-                return
-            self.executor.pacer.sleep()
-
-    def run_cycle(self) -> None:
-        """
-        Synchronize the inputs, compute the next command and publish it.
-
-        :raises ExecutionCanceledException: If the goal was canceled.
-        :raises ClientDisconnectedError: If the client of the goal disconnected.
-        :raises WorldModelModifiedDuringMotionError: If another process modified the
-            world model.
-        """
-        self.apply_world_updates()
-        self.inputs.synchronize()
         self.raise_if_canceled()
         self.raise_if_client_disconnected()
-        self.executor.tick()
-        self.publish_commands()
-        self.feedback_publisher.publish_if_changed()
-        self.cycle_counter.tick()
-
-    def apply_world_updates(self) -> None:
-        """
-        Take over the state of other processes and stop on a model change.
-
-        :raises WorldModelModifiedDuringMotionError: If another process modified the
-            world model, or is in the middle of doing so.
-        """
-        if self.world.world_is_being_modified:
-            raise WorldModelModifiedDuringMotionError()
-        self.world_updates.apply_state_updates()
-        if self.world_updates.has_pending_model_change:
-            raise WorldModelModifiedDuringMotionError()
 
     def raise_if_canceled(self) -> None:
         """
@@ -141,6 +74,98 @@ class ControlLoop:
             return
         self.action_server.loginfo(message="client disconnected")
         raise ClientDisconnectedError(client=self.client_watchdog.client)
+
+
+# %% running a motion
+
+
+@dataclass(kw_only=True)
+class ControlLoop:
+    """
+    Runs a compiled motion statechart until it ends.
+
+    Every cycle reads the inputs of the robot, ticks the controller and sends the
+    resulting velocities back to the robot.
+    """
+
+    executor: StatechartExecutor
+    """
+    Computes the next command from the motion statechart.
+    """
+
+    feedback_publisher: ActionFeedbackPublisher
+    """
+    Reports the state of the motion statechart to the action client.
+    """
+
+    inputs: WorldStateInputs
+    """
+    Writes the state of the robot into the world at the start of every cycle.
+    """
+
+    cycle_counter: CycleCounter
+    """
+    Ticked at the end of every cycle, shared with the idle loop of the motion server.
+    """
+
+    world_updates: IncomingWorldUpdates
+    """
+    Delivers the world updates of other processes at the start of every cycle.
+
+    State updates are applied right away; a model change would invalidate the compiled
+    motion statechart, so it terminates the motion and is applied by the idle loop
+    instead.
+    """
+
+    command_publishers: list[CommandPublisher] = field(default_factory=list)
+    """
+    Sends the computed velocities to the robot at the end of every cycle.
+    """
+
+    @property
+    def world(self) -> World:
+        return self.executor.context.world
+
+    def run(self, *, interruption: RunInterruption) -> None:
+        """
+        Run cycles until the motion statechart reaches an end motion.
+
+        :raises Exception: What `interruption` raises, checked in every cycle.
+        """
+        while True:
+            self.run_cycle(interruption=interruption)
+            if self.executor.statechart.is_ended():
+                return
+            self.executor.pacer.sleep()
+
+    def run_cycle(self, *, interruption: RunInterruption) -> None:
+        """
+        Synchronize the inputs, compute the next command and publish it.
+
+        :raises Exception: What `interruption` raises.
+        :raises WorldModelModifiedDuringMotionError: If another process modified the
+            world model.
+        """
+        self.apply_world_updates()
+        self.inputs.synchronize()
+        interruption.raise_if_interrupted()
+        self.executor.tick()
+        self.publish_commands()
+        self.feedback_publisher.publish_if_changed()
+        self.cycle_counter.tick()
+
+    def apply_world_updates(self) -> None:
+        """
+        Take over the state of other processes and stop on a model change.
+
+        :raises WorldModelModifiedDuringMotionError: If another process modified the
+            world model, or is in the middle of doing so.
+        """
+        if self.world.world_is_being_modified:
+            raise WorldModelModifiedDuringMotionError()
+        self.world_updates.apply_state_updates()
+        if self.world_updates.has_pending_model_change:
+            raise WorldModelModifiedDuringMotionError()
 
     def publish_commands(self) -> None:
         """

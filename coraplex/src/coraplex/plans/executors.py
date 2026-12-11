@@ -16,6 +16,7 @@ from coraplex.exceptions import (
     DebuggingWithoutRosNode,
     MotionDidNotFinish,
     PlanContextOfAnotherFrameworkError,
+    PlanExecutorWithoutPeersError,
     PlanNotCompiled,
 )
 from coraplex.plans.context_extensions import RobotAccess, StatementGrounding
@@ -55,12 +56,16 @@ from cramph.exceptions import EmptyStatechartError
 from cramph.executor import (
     Executor,
     ExecutorExtension,
+    Pacer,
+    RealTimePacer,
     StatechartExecutor,
     SteppedSimulationPacer,
 )
 from cramph.node import StatechartNode, TerminalNode
 from cramph.run_start_positions import RunStartPositionRecording
+from cramph.ros.statechart_runs import StatechartRunInitiatorOnTopics
 from cramph.statechart import Statechart
+from cramph.statechart_run import StatechartRunInitiator
 from giskardpy.motion_control import MotionControl
 from giskardpy.motion_statechart.exceptions import (
     CollisionViolatedError,
@@ -73,7 +78,6 @@ from giskardpy.motion_statechart.tasks.collision_avoidance import (
 )
 from giskardpy.motion_statechart.graph_node import ConvergingTask, EndMotion
 from giskardpy.motion_statechart.monitors.progress_monitors import StillProgressing
-from giskardpy.middleware.ros2.giskard_client_executor import GiskardPeerExecutor
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
 from giskardpy.qp.exceptions import InfeasibleException
 from giskardpy.qp.qp_controller_config import QPControllerConfig
@@ -256,7 +260,7 @@ class PlanExecutor(Executor, ABC):
             :attr:`context`.
         :raises EmptyStatechartError: If `statechart` holds no node.
         """
-        Executor.compile(self, statechart=statechart)
+        self.take_statechart(statechart=statechart)
         plan_nodes = list(statechart.top_level_nodes)
         if not plan_nodes:
             raise EmptyStatechartError()
@@ -645,11 +649,11 @@ class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
 
 
 @dataclass(kw_only=True)
-class RealRobotPlanExecutor(PlanExecutor):
+class RealRobotPlanExecutor(PlanExecutor, StatechartExecutor):
     """
-    Runs the plan's statechart together with Giskard: Giskard ticks the motion nodes,
-    this executor the nodes of coraplex, grounding every underspecified action against
-    the world as it is when the action is reached.
+    Runs the plan's statechart with one peer of every other framework it needs, such as
+    Giskard ticking the motion nodes, while it ticks the nodes of coraplex, grounding
+    every underspecified action against the world as it is when the action is reached.
 
     Its context names coraplex as its framework.
     """
@@ -659,9 +663,15 @@ class RealRobotPlanExecutor(PlanExecutor):
     How long one tick of the nodes of coraplex lasts, for a context that does not say.
     """
 
-    _giskard: GiskardPeerExecutor | None = field(default=None, init=False, repr=False)
+    pacer: Pacer = field(default_factory=RealTimePacer, kw_only=True)
     """
-    The connection to Giskard every plan is run through, None until the first plan runs.
+    Paces the ticks of the nodes of coraplex.
+    """
+
+    initiator: StatechartRunInitiator | None = field(default=None, kw_only=True)
+    """
+    Offers every plan to the peers and runs it with them; built on the topics of
+    :attr:`ros_node` unless given, and ``None`` if there is neither.
     """
 
     plan_adaptations: list[PlanTransformation] = field(
@@ -695,41 +705,42 @@ class RealRobotPlanExecutor(PlanExecutor):
             self.context.set_tick_duration(
                 tick_duration=self.tick_duration.total_seconds()
             )
+        if self.initiator is None and self.ros_node is not None:
+            self.initiator = StatechartRunInitiatorOnTopics.from_node(
+                node=self.ros_node, world=self.context.world
+            )
         super().__post_init__()
 
     def default_executor_extensions(self) -> list[ExecutorExtension]:
         """
         :return: The ROS node access, through which the nodes of coraplex reach the
-            drivers and perception of the robot.
+            drivers and perception of the robot, and the synchronizer of
+            :attr:`initiator`, if there is one, which keeps the plan in step with its
+            peers' copies.
         """
-        return [RosNodeAccess(ros_node=self.ros_node)]
-
-    def compile(self, *, statechart: Statechart) -> None:
-        """
-        Does what :meth:`PlanExecutor.compile` does, then tells every extension that the
-        statechart is compiled.
-        """
-        super().compile(statechart=statechart)
-        self._notify_compiled()
+        if self.initiator is None:
+            return [RosNodeAccess(ros_node=self.ros_node)]
+        return [RosNodeAccess(ros_node=self.ros_node), self.initiator.synchronizer]
 
     def _run(self) -> None:
         """
-        Run the statechart together with Giskard until Giskard ended it, see
-        :class:`~giskardpy.middleware.ros2.giskard_client_executor.GiskardPeerExecutor`,
-        then tell every extension that the run stopped.
+        Run the statechart with its peers until it ended, see
+        :meth:`~cramph.statechart_run.StatechartRunInitiator.run`, then tell every
+        extension that the run stopped.
+
+        :raises PlanExecutorWithoutPeersError: If there is no :attr:`initiator`.
         """
-        if self._giskard is None:
-            self._giskard = GiskardPeerExecutor(
-                node_handle=self.ros_node, context=self.context
-            )
+        if self.initiator is None:
+            raise PlanExecutorWithoutPeersError()
         try:
-            self._giskard.compile(statechart=self.statechart)
-            self._giskard.execute()
+            self.initiator.run(executor=self)
         finally:
             self.finish_run()
 
     def close(self) -> None:
-        if self._giskard is None:
+        """
+        Also closes :attr:`initiator`, see :meth:`PlanExecutor.close`.
+        """
+        if self.initiator is None:
             return
-        self._giskard.close()
-        self._giskard = None
+        self.initiator.close()

@@ -1,0 +1,521 @@
+"""
+Tests that one statechart runs in the processes of three frameworks together: the
+process that built it offers it, the others take part once they compiled their copies,
+and all of them start, end, fail and cancel together.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+
+from cramph.composites import Sequence
+from cramph.context import StatechartContext
+from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
+from cramph.exceptions import (
+    MissingPeersError,
+    ParticipantBusyError,
+    PeerLeftStatechartError,
+    SeveralPeersOfOneFrameworkError,
+)
+from cramph.executor import RealTimePacer, StatechartExecutor
+from cramph.node import EndStatechart, StatechartNode
+from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
+from cramph.statechart import Statechart
+from cramph.statechart_run import (
+    StatechartRunInitiator,
+    StatechartRunOffer,
+    StatechartRunParticipant,
+    StatechartRunRefusal,
+)
+from krrood.utils import get_full_class_name
+from krrood_synchronization.messages import MessageOrigin, Sender, StreamPosition
+from semantic_digital_twin.world import World
+
+from ..dataset.statechart_run_mimics import (
+    ChannelOnBus,
+    NodeFailingWhenStarted,
+    ParticipantFailingToPrepare,
+    PreparationFailure,
+    PresenceNamingDepartedPeers,
+    RunFailure,
+    StatechartRunBus,
+    StatechartUpdateBus,
+    TickedSynchronizerOnBus,
+    TickingParticipantOfAnotherProcess,
+)
+from ...krrood_synchronization_test.dataset.waiting import wait_until
+
+# %% the processes of three frameworks
+
+
+@dataclass(kw_only=True)
+class Process:
+    """
+    The process of one framework, with the executor ticking its copy.
+    """
+
+    framework: Framework
+    """
+    The framework of the process.
+    """
+
+    sender: Sender
+    """
+    The peer the process is.
+    """
+
+    channel: ChannelOnBus
+    """
+    Carries the messages of runs to the other processes.
+    """
+
+    synchronizer: TickedSynchronizerOnBus
+    """
+    Keeps the copy of the process in step.
+    """
+
+    executor: StatechartExecutor
+    """
+    Ticks the nodes of :attr:`framework`.
+    """
+
+    presence: PresenceNamingDepartedPeers = field(
+        default_factory=PresenceNamingDepartedPeers
+    )
+    """
+    Tells which peers left.
+    """
+
+    @property
+    def statechart(self) -> Statechart:
+        """
+        The copy of this process.
+        """
+        return self.synchronizer.statechart
+
+    def node_named(self, *, name: str) -> StatechartNode:
+        """
+        :return: The node of the copy of this process called `name`.
+        """
+        [node] = [node for node in self.statechart.nodes if node.name == name]
+        return node
+
+
+@dataclass(kw_only=True)
+class Processes:
+    """
+    The processes of several frameworks, connected as by the topics of ROS.
+    """
+
+    run_bus: StatechartRunBus = field(default_factory=StatechartRunBus)
+    """
+    Carries the messages of runs.
+    """
+
+    update_bus: StatechartUpdateBus = field(default_factory=StatechartUpdateBus)
+    """
+    Carries the updates of the copies.
+    """
+
+    stopped: threading.Event = field(default_factory=threading.Event)
+    """
+    Set to stop every participant serving offers.
+    """
+
+    serving_threads: list[threading.Thread] = field(default_factory=list)
+    """
+    The thread of every participant serving offers.
+    """
+
+    def start_process(self, *, framework: Framework, process_id: int) -> Process:
+        """
+        :return: A process of `framework`, ticking 100 times a second.
+        """
+        sender = Sender(node_name=f"{framework.value} process", process_id=process_id)
+        synchronizer = TickedSynchronizerOnBus(sender=sender, bus=self.update_bus)
+        context = StatechartContext(
+            world=World(), framework=framework, tick_duration=0.01
+        )
+        return Process(
+            framework=framework,
+            sender=sender,
+            channel=ChannelOnBus(bus=self.run_bus),
+            synchronizer=synchronizer,
+            executor=StatechartExecutor(
+                context=context, extensions=[synchronizer], pacer=RealTimePacer()
+            ),
+        )
+
+    def serve(
+        self,
+        *,
+        framework: Framework,
+        process_id: int,
+        participant_type: type[TickingParticipantOfAnotherProcess] = (
+            TickingParticipantOfAnotherProcess
+        ),
+    ) -> tuple[Process, StatechartRunParticipant]:
+        """
+        :return: A process of `framework` taking part in every offered run on a thread
+            of its own, and its participant.
+        """
+        process = self.start_process(framework=framework, process_id=process_id)
+        participant = participant_type(
+            sender=process.sender,
+            framework=framework,
+            channel=process.channel,
+            presence=process.presence,
+            executor=process.executor,
+            synchronizer=process.synchronizer,
+            start_timeout=timedelta(seconds=5),
+        )
+        thread = threading.Thread(
+            target=participant.serve,
+            kwargs=dict(stopped=self.stopped, poll_interval=timedelta(seconds=0.01)),
+            daemon=True,
+        )
+        thread.start()
+        self.serving_threads.append(thread)
+        return process, participant
+
+    def stop(self) -> None:
+        """
+        Stop every participant serving offers.
+        """
+        self.stopped.set()
+        for thread in self.serving_threads:
+            thread.join(timeout=5)
+
+
+@pytest.fixture
+def processes() -> Processes:
+    """
+    :return: Processes connected to each other, whose participants stop after the test.
+    """
+    connected = Processes()
+    yield connected
+    connected.stop()
+
+
+def initiator_of(*, process: Process) -> StatechartRunInitiator:
+    """
+    :return: The initiator of the runs of `process`, waiting a second for answers and
+        ends.
+    """
+    return StatechartRunInitiator(
+        sender=process.sender,
+        channel=process.channel,
+        presence=process.presence,
+        synchronizer=process.synchronizer,
+        answer_timeout=timedelta(seconds=1),
+        end_timeout=timedelta(seconds=1),
+    )
+
+
+def compile_steps(
+    *, executor: StatechartExecutor, steps: list[StatechartNode] | None = None
+) -> Statechart:
+    """
+    Compile, with `executor`, a sequence of a step of RoboKudo, a step of Segmind and a
+    step of the framework of `executor`, followed by the end of the statechart.
+
+    :param steps: The steps of the sequence instead.
+    :return: The compiled statechart.
+    """
+    statechart = Statechart(context=executor.context)
+    sequence = Sequence(
+        name="steps",
+        nodes=steps
+        or [
+            NodeSucceedingOnObservingTrue(
+                name="perception step",
+                observation=ObservationStateValue.TRUE,
+                ticking_framework=Framework.ROBOKUDO,
+            ),
+            NodeSucceedingOnObservingTrue(
+                name="segmentation step",
+                observation=ObservationStateValue.TRUE,
+                ticking_framework=Framework.SEGMIND,
+            ),
+            NodeSucceedingOnObservingTrue(
+                name="plan step", observation=ObservationStateValue.TRUE
+            ),
+        ],
+    )
+    statechart.add_node(node=sequence)
+    end = EndStatechart()
+    statechart.add_node(node=end)
+    end.start_condition = sequence.is_succeeded
+    executor.compile(statechart=statechart)
+    return statechart
+
+
+# %% running together
+
+
+def test_three_frameworks_run_a_statechart_to_its_end(processes: Processes) -> None:
+    perception, _ = processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    segmentation, _ = processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor)
+
+    initiator_of(process=plan).run(executor=plan.executor)
+
+    assert plan.statechart.is_ended()
+    assert [
+        plan.node_named(name=name).life_cycle_state
+        for name in ("steps", "perception step", "segmentation step", "plan step")
+    ] == [LifeCycleValue.SUCCEEDED] * 4
+
+
+def test_each_peer_ticks_the_steps_of_its_framework(processes: Processes) -> None:
+    perception, _ = processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor)
+
+    initiator_of(process=plan).run(executor=plan.executor)
+
+    assert perception.node_named(name="perception step").is_ticked_by(
+        framework=Framework.ROBOKUDO
+    )
+    assert not perception.node_named(name="plan step").is_ticked_by(
+        framework=Framework.ROBOKUDO
+    )
+
+
+def test_the_initiator_holds_the_last_states_every_peer_published(
+    processes: Processes,
+) -> None:
+    perception, _ = processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    segmentation, _ = processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor)
+
+    initiator_of(process=plan).run(executor=plan.executor)
+
+    for peer in (perception, segmentation):
+        assert plan.synchronizer.has_caught_up_with(
+            position=peer.synchronizer.latest_published_position
+        )
+
+
+# %% peers that do not take part
+
+
+def test_a_framework_without_a_peer_keeps_the_run_from_starting(
+    processes: Processes,
+) -> None:
+    processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor)
+
+    with pytest.raises(MissingPeersError) as raised:
+        initiator_of(process=plan).run(executor=plan.executor)
+
+    assert raised.value.frameworks == [Framework.SEGMIND]
+
+
+def test_two_peers_of_one_framework_keep_the_run_from_starting(
+    processes: Processes,
+) -> None:
+    processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    processes.serve(framework=Framework.ROBOKUDO, process_id=4)
+    processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor, steps=[endless_perception_step()])
+
+    with pytest.raises(SeveralPeersOfOneFrameworkError) as raised:
+        initiator_of(process=plan).run(executor=plan.executor)
+
+    assert raised.value.framework == Framework.ROBOKUDO
+
+
+def test_the_error_a_peer_refuses_an_offer_with_is_raised(
+    processes: Processes,
+) -> None:
+    processes.serve(
+        framework=Framework.ROBOKUDO,
+        process_id=2,
+        participant_type=ParticipantFailingToPrepare,
+    )
+    processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor)
+
+    with pytest.raises(PreparationFailure):
+        initiator_of(process=plan).run(executor=plan.executor)
+
+
+def test_a_refused_run_lets_the_peers_that_took_part_go(
+    processes: Processes,
+) -> None:
+    processes.serve(
+        framework=Framework.ROBOKUDO,
+        process_id=2,
+        participant_type=ParticipantFailingToPrepare,
+    )
+    _, segmentation = processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(executor=plan.executor)
+
+    with pytest.raises(PreparationFailure):
+        initiator_of(process=plan).run(executor=plan.executor)
+
+    assert wait_until(condition=lambda: not segmentation.is_busy)
+
+
+# %% failing and leaving during the run
+
+
+def test_the_error_a_peer_fails_its_run_with_is_raised(processes: Processes) -> None:
+    processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(
+        executor=plan.executor,
+        steps=[
+            NodeFailingWhenStarted(
+                name="failing perception step", ticking_framework=Framework.ROBOKUDO
+            ),
+            NodeSucceedingOnObservingTrue(
+                name="segmentation step",
+                observation=ObservationStateValue.TRUE,
+                ticking_framework=Framework.SEGMIND,
+            ),
+        ],
+    )
+
+    with pytest.raises(RunFailure) as raised:
+        initiator_of(process=plan).run(executor=plan.executor)
+
+    assert raised.value.node_name == "failing perception step"
+
+
+def test_a_failed_run_is_cancelled_for_every_other_peer(processes: Processes) -> None:
+    processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    _, segmentation = processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(
+        executor=plan.executor,
+        steps=[
+            NodeFailingWhenStarted(
+                name="failing perception step", ticking_framework=Framework.ROBOKUDO
+            ),
+            NodeSucceedingOnObservingTrue(
+                name="segmentation step",
+                observation=ObservationStateValue.FALSE,
+                ticking_framework=Framework.SEGMIND,
+            ),
+        ],
+    )
+
+    with pytest.raises(RunFailure):
+        initiator_of(process=plan).run(executor=plan.executor)
+
+    assert wait_until(condition=lambda: not segmentation.is_busy)
+
+
+def test_a_peer_that_left_before_its_run_ended_stops_the_run(
+    processes: Processes,
+) -> None:
+    perception, _ = processes.serve(framework=Framework.ROBOKUDO, process_id=2)
+    processes.serve(framework=Framework.SEGMIND, process_id=3)
+    plan = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    compile_steps(
+        executor=plan.executor,
+        steps=[endless_perception_step()],
+    )
+    plan.presence.departed = [perception.sender]
+
+    with pytest.raises(PeerLeftStatechartError) as raised:
+        initiator_of(process=plan).run(executor=plan.executor)
+
+    assert raised.value.peers == [perception.sender]
+
+
+# %% a busy peer
+
+
+def test_a_busy_peer_refuses_another_offer(processes: Processes) -> None:
+    process = processes.start_process(framework=Framework.ROBOKUDO, process_id=2)
+    participant = TickingParticipantOfAnotherProcess(
+        sender=process.sender,
+        framework=Framework.ROBOKUDO,
+        channel=process.channel,
+        presence=process.presence,
+        executor=process.executor,
+        synchronizer=process.synchronizer,
+    )
+    initiator = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    first_offer = offer_of(sender=initiator.sender)
+    second_offer = offer_of(sender=initiator.sender)
+    answers = initiator.channel.follow_run(
+        statechart_id=second_offer.statechart_id, receiver=initiator.sender
+    )
+    participant.receive_offer(offer=first_offer)
+
+    participant.receive_offer(offer=second_offer)
+
+    [refusal] = answers.received(message_type=StatechartRunRefusal)
+    assert refusal.reason.error_class_name == get_full_class_name(ParticipantBusyError)
+
+
+def test_an_offer_made_again_is_answered_once(processes: Processes) -> None:
+    process = processes.start_process(framework=Framework.ROBOKUDO, process_id=2)
+    participant = TickingParticipantOfAnotherProcess(
+        sender=process.sender,
+        framework=Framework.ROBOKUDO,
+        channel=process.channel,
+        presence=process.presence,
+        executor=process.executor,
+        synchronizer=process.synchronizer,
+    )
+    initiator = processes.start_process(framework=Framework.CORAPLEX, process_id=1)
+    offer = offer_of(sender=initiator.sender)
+    answers = initiator.channel.follow_run(
+        statechart_id=offer.statechart_id, receiver=initiator.sender
+    )
+    participant.receive_offer(offer=offer)
+
+    participant.receive_offer(offer=offer)
+
+    assert answers.received(message_type=StatechartRunRefusal) == []
+    assert participant.take_next_offered_run(timeout=timedelta(0)).offer == offer
+    assert participant.take_next_offered_run(timeout=timedelta(0)) is None
+
+
+# %% helpers
+
+
+def endless_perception_step() -> NodeSucceedingOnObservingTrue:
+    """
+    :return: A step of RoboKudo that never ends, so a run waits until it is stopped.
+    """
+    return NodeSucceedingOnObservingTrue(
+        name="endless perception step",
+        observation=ObservationStateValue.FALSE,
+        ticking_framework=Framework.ROBOKUDO,
+    )
+
+
+def offer_of(*, sender: Sender) -> StatechartRunOffer:
+    """
+    :return: An offer of `sender` needing RoboKudo, of a statechart of its own.
+    """
+    statechart_id = uuid4()
+    return StatechartRunOffer(
+        statechart_id=statechart_id,
+        sender=sender,
+        statechart_document="{}",
+        required_frameworks=[Framework.ROBOKUDO],
+        statechart_position=StreamPosition(
+            origin=MessageOrigin(sender=sender, model_id=statechart_id)
+        ),
+        required_positions=[],
+    )

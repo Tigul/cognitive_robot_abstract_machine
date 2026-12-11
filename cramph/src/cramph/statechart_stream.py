@@ -142,12 +142,7 @@ class StatechartSynchronizer(ReceivingParticipant):
     update_poll_interval: timedelta = timedelta(seconds=0.01)
     """
     The time between two looks at whether the copy caught up, see
-    :meth:`wait_for_update`.
-    """
-
-    """
-    The position of the message published last in the stream of every statechart kept in
-    step before :attr:`statechart`, by statechart id.
+    :meth:`wait_until_caught_up`.
     """
 
     _held_back_messages: HeldBackMessages = field(init=False, repr=False)
@@ -238,36 +233,58 @@ class StatechartSynchronizer(ReceivingParticipant):
         with self._application_lock:
             yield
 
-    def wait_for_update(self, *, position: StreamPosition, timeout: timedelta) -> bool:
+    def wait_until_caught_up(
+        self, *, positions: list[StreamPosition], timeout: timedelta
+    ) -> bool:
         """
-        Wait until this copy applied the update published at `position` and those before
-        it, applying the updates held back as the process catches up with what they
-        require.
+        Wait until this copy and the :attr:`required_participants` contain the changes
+        published at `positions` and those before them, applying the updates held back
+        as the process catches up with what they require. A position of a model the
+        process keeps no copy of is not waited for.
 
-        :return: Whether they were applied before `timeout` passed and while no update
-            of the publisher of `position` failed to apply.
+        :return: Whether they contained them before `timeout` passed and while no update
+            of a publisher of `positions` failed to apply.
         """
+        catching_up = HeldBackMessages(
+            participants=self._participants_kept_in_step(),
+            waits_for_unkept_models=False,
+        )
         deadline = time.monotonic() + timeout.total_seconds()
         while True:
-            self.apply_ready_messages()
-            if self.has_caught_up_with(position=position):
+            if self.statechart is not None:
+                self.apply_ready_messages()
+            if catching_up.has_caught_up_with_all(positions=positions):
                 return True
             if (
-                self.divergence_from(publisher=position.origin) is not None
+                any(
+                    self.divergence_from(publisher=position.origin) is not None
+                    for position in positions
+                )
                 or time.monotonic() >= deadline
             ):
                 return False
             time.sleep(self.update_poll_interval.total_seconds())
 
-    def has_heard_from_another_copy(self) -> bool:
+    def _participants_kept_in_step(self) -> list[StreamParticipant]:
         """
-        :return: Whether an update of another copy of :attr:`statechart` arrived, which
-            tells that copy follows the stream of this one.
+        :return: The :attr:`required_participants`, and this synchronizer once it keeps
+            a statechart in step.
         """
-        return any(
-            publisher.model_id == self.statechart.statechart_id
-            for publisher in self.publishers_heard_from
-        )
+        if self.statechart is None:
+            return list(self.required_participants)
+        return [self, *self.required_participants]
+
+    @property
+    def required_participant_positions(self) -> list[StreamPosition]:
+        """
+        What the :attr:`required_participants` contain now, which a change of the copy
+        made now builds on.
+        """
+        return [
+            position
+            for participant in self.required_participants
+            for position in participant.contained_positions
+        ]
 
     def apply_ready_messages(self) -> None:
         """
@@ -449,11 +466,7 @@ class TickedStatechartSynchronizer(
                 for position in self.applied_positions
                 if position.origin.model_id == self.statechart.statechart_id
             ),
-            *(
-                position
-                for participant in self.required_participants
-                for position in participant.contained_positions
-            ),
+            *self.required_participant_positions,
         ]
 
     # %% handing over and ticking
@@ -580,8 +593,7 @@ class TickedStatechartSynchronizer(
     def before_compile(self, *, executor: Executor) -> None:
         """
         Keeps the statechart the executor compiles in step, see
-        :meth:`start_synchronizing`, unless it is kept in step already, as when an
-        executor takes a statechart to prepare it and again to compile it.
+        :meth:`start_synchronizing`, unless it is kept in step already.
         """
         if executor.statechart is not self.statechart:
             self.start_synchronizing(statechart=executor.statechart)

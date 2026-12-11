@@ -605,8 +605,8 @@ def test_an_update_that_cannot_be_applied_is_a_divergence_from_its_publisher(
 def test_a_copy_that_cannot_apply_an_update_does_not_catch_up_with_it(
     update_failing_before_another: UpdateFailingBeforeAnother,
 ) -> None:
-    assert not update_failing_before_another.client.wait_for_update(
-        position=update_failing_before_another.server.latest_published_position,
+    assert not update_failing_before_another.client.wait_until_caught_up(
+        positions=[update_failing_before_another.server.latest_published_position],
         timeout=timedelta(seconds=0),
     )
 
@@ -960,8 +960,8 @@ def test_a_copy_that_caught_up_with_a_position_says_so(
         followed_run.executor.tick()
     deliver(publisher=followed_run.publisher, receiver=followed_run.follower)
 
-    assert followed_run.follower.wait_for_update(
-        position=followed_run.publisher.latest_published_position,
+    assert followed_run.follower.wait_until_caught_up(
+        positions=[followed_run.publisher.latest_published_position],
         timeout=timedelta(seconds=0),
     )
 
@@ -990,8 +990,8 @@ def test_a_copy_applies_what_it_held_back_while_it_waits_for_a_position(
     deliver(publisher=server, receiver=client)
     client_world.record_applied(position=world_change)
 
-    assert client.wait_for_update(
-        position=server.latest_published_position, timeout=timedelta(seconds=0)
+    assert client.wait_until_caught_up(
+        positions=[server.latest_published_position], timeout=timedelta(seconds=0)
     )
 
 
@@ -1000,7 +1000,7 @@ def test_a_copy_that_does_not_catch_up_in_time_says_so(
 ) -> None:
     followed_run.executor.tick()
 
-    assert not followed_run.follower.wait_for_update(
-        position=followed_run.publisher.latest_published_position,
+    assert not followed_run.follower.wait_until_caught_up(
+        positions=[followed_run.publisher.latest_published_position],
         timeout=timedelta(seconds=0),
     )

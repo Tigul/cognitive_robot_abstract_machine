@@ -271,33 +271,6 @@ def test_applied_positions_name_the_highest_position_of_each_publisher(
     assert receiver.applied_positions == [second.position]
 
 
-def test_a_receiver_has_heard_from_no_publisher_at_first(receiver):
-    assert receiver.publishers_heard_from == []
-
-
-def test_a_receiver_has_heard_from_the_publisher_of_a_received_message(
-    sender, receiver
-):
-    """
-    A publisher counts as heard from once a message of it arrived, applied or not.
-    """
-    receiver.record_received(position=sender.read_counter(reading=1).position)
-
-    assert receiver.publishers_heard_from == [sender.origin]
-
-
-def test_a_position_recorded_as_applied_is_not_hearing_from_its_publisher(
-    sender, receiver
-):
-    """
-    A position taken over with a document, rather than received, proves nothing about
-    whether the publisher can be heard.
-    """
-    receiver.record_applied(position=sender.read_counter(reading=1).position)
-
-    assert receiver.publishers_heard_from == []
-
-
 # %% contained changes
 
 

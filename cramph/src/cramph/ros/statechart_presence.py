@@ -22,6 +22,7 @@ from rclpy.timer import Timer
 from typing_extensions import Callable
 
 from cramph.ros.statechart_topic import StatechartTopicName
+from cramph.statechart_run import PeerPresence
 from krrood.adapters.json_serializer import from_json, to_json
 from krrood.patterns.called_positionally import called_positionally
 from krrood_synchronization.messages import Sender
@@ -115,10 +116,10 @@ class PeerAnnouncement:
 
 
 @dataclass(kw_only=True)
-class StatechartPresence:
+class StatechartPresence(PeerPresence):
     """
     Announces the statecharts :attr:`peer` runs and tells which other peers of a
-    statechart stopped announcing it, on a thread of its own.
+    statechart stopped announcing it, on a thread of its own, over ROS.
     """
 
     node: Node
@@ -219,8 +220,8 @@ class StatechartPresence:
 
     def start_announcing(self, *, statechart_id: UUID) -> None:
         """
-        Announce from now on that :attr:`peer` runs the statechart `statechart_id`, and
-        forget the peers that stopped announcing it before, in an earlier run of it.
+        Also forgets the peers that stopped announcing `statechart_id` before, in an
+        earlier run of it, see :meth:`PeerPresence.start_announcing`.
         """
         now = self.clock()
         with self._lock:
@@ -234,9 +235,6 @@ class StatechartPresence:
         self.announce()
 
     def stop_announcing(self, *, statechart_id: UUID) -> None:
-        """
-        Stop announcing the statechart `statechart_id`.
-        """
         with self._lock:
             self.announced_statechart_ids.discard(statechart_id)
 
@@ -270,8 +268,9 @@ class StatechartPresence:
 
     def departed_peers(self, *, statechart_id: UUID) -> list[Sender]:
         """
-        :return: The other peers that announced the statechart `statechart_id` while
-            this peer ran it, or shortly before, but not within :attr:`timeout`.
+        Counts as departed a peer that announced `statechart_id` while this peer ran it,
+        or shortly before, but not within :attr:`timeout`, see
+        :meth:`PeerPresence.departed_peers`.
         """
         now = self.clock()
         with self._lock:

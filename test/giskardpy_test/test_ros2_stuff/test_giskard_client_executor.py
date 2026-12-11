@@ -11,18 +11,13 @@ from threading import Thread
 from time import sleep
 
 import pytest
-import rclpy
 from json_msgs.action import JsonAction
-from typing_extensions import Any, Iterator
+from typing_extensions import Iterator
 
-from cramph.composites import Sequence
 from cramph.context import StatechartContext
-from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
 from cramph.executor import Executor, ExecutorExtension, StatechartExecutor
 from cramph.monitors import CountTicks
-from cramph.node import EndStatechart, ReadingFramework
-from cramph.nodes_for_testing import NodeSucceedingOnObservingTrue
-from cramph.ros.statechart_presence import StatechartPresence
+from cramph.node import EndStatechart
 from cramph.ros.statechart_topic import (
     StatechartTopic,
     TickedStatechartSynchronizerOnTopic,
@@ -34,17 +29,13 @@ from krrood_synchronization.messages import Sender, StreamPosition
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.action_server import ActionServerHandler, GoalOutcome
 from giskardpy.middleware.ros2.exceptions import (
-    PeerLeftStatechartError,
     ExecutionAbortedException,
-    GiskardDidNotTakeOverStatechartError,
     GiskardStatechartUpdateNotReceivedError,
-    PeerContextWithoutFrameworkError,
 )
 from giskardpy.middleware.ros2.feedback_publisher import MotionStatechartPayloadKey
 from giskardpy.middleware.ros2.giskard_client_executor import (
     GiskardClientExecutor,
     GiskardClientExecutorNode,
-    GiskardPeerExecutor,
 )
 from giskardpy.middleware.ros2.motion_goal import DebugOutput, MotionGoal
 from semantic_digital_twin.adapters.ros.world_synchronizer import WorldSynchronizer
@@ -109,11 +100,6 @@ class ServerRunningTheGoalOnTheTopic:
     end.
     """
 
-    framework: Framework | None = None
-    """
-    The framework the server ticks the nodes of, None to tick every node.
-    """
-
     tick_period: timedelta = timedelta(seconds=0.01)
     """
     The time between two ticks of the server.
@@ -154,15 +140,7 @@ class ServerRunningTheGoalOnTheTopic:
             sleep(0.01)
         self.action_server.accept_goal()
         goal = MotionGoal.from_json(data=json.loads(self.action_server.goal_msg.goal))
-        reading_kwargs = (
-            {}
-            if self.framework is None
-            else ReadingFramework(reader=self.framework).create_kwargs()
-        )
-        running = goal.parse_motion_statechart(
-            context=StatechartContext(world=World(), framework=self.framework),
-            **reading_kwargs,
-        )
+        running = goal.parse_motion_statechart(context=StatechartContext(world=World()))
         if self.adds_a_node_the_client_lacks:
             running.add_node(node=CountTicks(name="unknown to the client", ticks=1))
         synchronizer = TickedStatechartSynchronizerOnTopic(
@@ -172,8 +150,6 @@ class ServerRunningTheGoalOnTheTopic:
             context=running.context, extensions=[synchronizer]
         )
         executor.compile(statechart=running)
-        if goal.statechart_position is not None:
-            synchronizer.record_applied(position=goal.statechart_position)
         self._tick_until_end(executor=executor)
         self.running = running
         final_position = StreamPosition(
@@ -209,94 +185,6 @@ class ServerRunningTheGoalOnTheTopic:
         """
         self.thread.join()
         self.topic.close()
-
-
-@dataclass(kw_only=True)
-class ServerLeavingWhileTheGoalRuns:
-    """
-    Stands in for a Giskard that takes the statechart of the goal over, announces that
-    it runs it for :attr:`announcing_for`, and then falls silent as if its process died,
-    answering only a cancel request.
-    """
-
-    action_server: ActionServerHandler
-    """
-    The action server the goal arrives at.
-    """
-
-    peer: Sender = field(
-        default_factory=lambda: Sender(node_name="leaving_giskard", process_id=0)
-    )
-    """
-    Who the server is, as it names itself in its updates and announcements.
-    """
-
-    announcing_for: timedelta = timedelta(seconds=0.5)
-    """
-    How long the server announces that it runs the statechart.
-    """
-
-    patience: timedelta = timedelta(seconds=10)
-    """
-    How long the server waits for the goal to arrive, and then for its cancellation.
-    """
-
-    cancel_was_requested: bool = field(init=False, default=False)
-    """
-    Whether the client asked to cancel the goal.
-    """
-
-    thread: Thread = field(init=False)
-    """
-    The thread serving the goal.
-    """
-
-    def __post_init__(self) -> None:
-        self.thread = Thread(target=self._serve, daemon=True)
-        self.thread.start()
-
-    def _serve(self) -> None:
-        """
-        Accept the goal, take its statechart over, announce it for a while, then wait
-        for its cancellation.
-        """
-        self._wait_until(condition=self.action_server.has_goal)
-        self.action_server.accept_goal()
-        goal = MotionGoal.from_json(data=json.loads(self.action_server.goal_msg.goal))
-        running = goal.parse_motion_statechart(
-            context=StatechartContext(world=World(), framework=Framework.GISKARDPY),
-            **ReadingFramework(reader=Framework.GISKARDPY).create_kwargs(),
-        )
-        topic = StatechartTopic(node=background_node.get_node())
-        executor = StatechartExecutor(
-            context=running.context,
-            extensions=[
-                TickedStatechartSynchronizerOnTopic(sender=self.peer, topic=topic)
-            ],
-        )
-        executor.compile(statechart=running)
-        presence_node = rclpy.create_node("leaving_giskard")
-        presence = StatechartPresence(
-            node=presence_node, peer=self.peer, period=timedelta(milliseconds=50)
-        )
-        presence.start_announcing(statechart_id=running.statechart_id)
-        sleep(self.announcing_for.total_seconds())
-        presence.stop()
-        presence_node.destroy_node()
-        self._wait_until(condition=self.action_server.is_cancel_requested)
-        self.cancel_was_requested = self.action_server.is_cancel_requested()
-        self.action_server.outcome = GoalOutcome.CANCELED
-        self.action_server.result_message = JsonAction.Result(result="{}")
-        self.action_server.send_result()
-        topic.close()
-
-    def _wait_until(self, *, condition: Any) -> None:
-        """
-        :param condition: Called until it returns True or :attr:`patience` ran out.
-        """
-        deadline = datetime.now() + self.patience
-        while not condition() and datetime.now() < deadline:
-            sleep(0.01)
 
 
 # %% fixtures
@@ -491,136 +379,6 @@ def test_an_aborted_goal_raises_why_it_aborted_although_the_copy_did_not_catch_u
     with pytest.raises(ExecutionAbortedException):
         executor_with_an_ending_statechart.execute()
     server.close()
-
-
-# %% the client and Giskard ticking their own nodes
-
-
-@pytest.fixture()
-def peer_with_a_shared_sequence(
-    giskard_command_server: ActionServerHandler,
-) -> Iterator[GiskardPeerExecutor]:
-    """
-    :return: A client ticking the coraplex nodes of a sequence of a motion step, which
-        Giskard ticks, and a plan step, followed by the end of the statechart, compiled.
-    """
-    world = World()
-    WorldSynchronizer(node=background_node.get_node(), _world=world)
-    context = StatechartContext(
-        world=world, framework=Framework.CORAPLEX, tick_duration=0.01
-    )
-    executor = GiskardPeerExecutor(
-        node_handle=background_node.get_node(),
-        context=context,
-        statechart_update_timeout=timedelta(seconds=2),
-    )
-    statechart = Statechart(context=context)
-    sequence = Sequence(
-        name="steps",
-        nodes=[
-            NodeSucceedingOnObservingTrue(
-                name="motion step",
-                observation=ObservationStateValue.TRUE,
-                ticking_framework=Framework.GISKARDPY,
-            ),
-            NodeSucceedingOnObservingTrue(
-                name="plan step", observation=ObservationStateValue.TRUE
-            ),
-        ],
-    )
-    statechart.add_node(node=sequence)
-    end = EndStatechart()
-    statechart.add_node(node=end)
-    end.start_condition = sequence.is_succeeded
-    executor.compile(statechart=statechart)
-    yield executor
-    executor.close()
-
-
-def test_the_client_and_giskard_run_a_sequence_whose_steps_each_ticks(
-    giskard_command_server: ActionServerHandler,
-    peer_with_a_shared_sequence: GiskardPeerExecutor,
-) -> None:
-    server = ServerRunningTheGoalOnTheTopic(
-        action_server=giskard_command_server, framework=Framework.GISKARDPY
-    )
-
-    peer_with_a_shared_sequence.execute()
-    server.close()
-
-    statechart = peer_with_a_shared_sequence.statechart
-    assert statechart.is_ended()
-    assert [
-        node.life_cycle_state
-        for node in statechart.nodes
-        if node.name in ("steps", "motion step", "plan step")
-    ] == [LifeCycleValue.SUCCEEDED] * 3
-    assert server.running.is_ended()
-
-
-def test_a_client_whose_goal_giskard_never_takes_over_reports_it(
-    giskard_command_server: ActionServerHandler,
-    peer_with_a_shared_sequence: GiskardPeerExecutor,
-) -> None:
-    """
-    The server holds the goal without publishing anything, until it runs out of
-    patience.
-    """
-    ServerAnsweringOneGoal(
-        action_server=giskard_command_server,
-        outcome_unless_canceled=GoalOutcome.ABORTED,
-        feedback_json="{}",
-        patience=timedelta(seconds=4),
-    )
-
-    with pytest.raises(GiskardDidNotTakeOverStatechartError):
-        peer_with_a_shared_sequence.execute()
-
-
-def test_a_client_giving_up_on_its_goal_cancels_it(
-    giskard_command_server: ActionServerHandler,
-    peer_with_a_shared_sequence: GiskardPeerExecutor,
-) -> None:
-    """
-    A client whose run ends without Giskard's result leaves Giskard moving the robot for
-    a statechart nobody ticks any more.
-    """
-    server = ServerAnsweringOneGoal(
-        action_server=giskard_command_server,
-        outcome_unless_canceled=GoalOutcome.ABORTED,
-        feedback_json="{}",
-        patience=timedelta(seconds=4),
-    )
-    with pytest.raises(GiskardDidNotTakeOverStatechartError):
-        peer_with_a_shared_sequence.execute()
-
-    server.thread.join()
-
-    assert server.cancel_was_requested
-
-
-def test_a_client_whose_giskard_left_stops_and_cancels_the_goal(
-    giskard_command_server: ActionServerHandler,
-    peer_with_a_shared_sequence: GiskardPeerExecutor,
-) -> None:
-    server = ServerLeavingWhileTheGoalRuns(action_server=giskard_command_server)
-
-    with pytest.raises(PeerLeftStatechartError) as raised:
-        peer_with_a_shared_sequence.execute()
-    server.thread.join()
-
-    assert raised.value.peers == [server.peer]
-    assert server.cancel_was_requested
-
-
-def test_a_client_ticking_its_own_nodes_needs_a_context_naming_its_framework(
-    giskard_command_server: ActionServerHandler,
-) -> None:
-    with pytest.raises(PeerContextWithoutFrameworkError):
-        GiskardPeerExecutor(
-            node_handle=background_node.get_node(),
-            context=StatechartContext(world=World()),
-        )
 
 
 # %% closing

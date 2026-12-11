@@ -87,9 +87,10 @@ class ActionFeedbackPublisher:
 
     def publish(self) -> None:
         """
-        Send feedback regardless of whether anything changed.
+        Send feedback regardless of whether anything changed, while an action goal
+        runs.
         """
-        if self.executor.statechart is None:
+        if self.executor.statechart is None or not self.action_server.is_running_goal():
             return
         self.send(data=self.create_published_positions())
 

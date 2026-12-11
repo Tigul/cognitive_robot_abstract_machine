@@ -376,45 +376,6 @@ def test_a_peer_takes_over_the_states_of_a_lost_update_once_they_are_repeated(
     )
 
 
-# %% hearing from the other peer
-
-
-def test_a_peer_has_not_heard_from_the_other_before_its_updates_arrive(
-    two_peers: TwoPeers,
-) -> None:
-    """
-    The plan peer's changes up to the hand-over came with the document, not the topic.
-    """
-    assert not two_peers.motion.synchronizer.has_heard_from_another_copy()
-
-
-def test_a_peer_has_heard_from_the_other_once_its_updates_arrive(
-    two_peers: TwoPeers,
-) -> None:
-    two_peers.plan.executor.tick()
-
-    deliver(
-        publisher=two_peers.plan.synchronizer, receiver=two_peers.motion.synchronizer
-    )
-
-    assert two_peers.motion.synchronizer.has_heard_from_another_copy()
-
-
-def test_hearing_from_a_copy_of_an_earlier_statechart_is_not_hearing_from_another_copy(
-    two_peers: TwoPeers,
-) -> None:
-    two_peers.plan.executor.tick()
-    deliver(
-        publisher=two_peers.plan.synchronizer, receiver=two_peers.motion.synchronizer
-    )
-
-    two_peers.motion.synchronizer.start_synchronizing(
-        statechart=Statechart(context=two_peers.motion.statechart.context)
-    )
-
-    assert not two_peers.motion.synchronizer.has_heard_from_another_copy()
-
-
 # %% a node naming no ticking framework
 
 
