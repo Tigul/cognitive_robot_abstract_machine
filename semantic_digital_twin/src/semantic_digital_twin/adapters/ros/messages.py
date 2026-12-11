@@ -41,6 +41,22 @@ class WorldStateUpdate(Message):
     states: list[float]
     """The states of the changed free variables."""
 
+    def exclude_degrees_of_freedom(self, *, identifiers: set[UUID]) -> WorldStateUpdate:
+        """
+        :return: A copy of this update at the same stream position, without the states
+            of the degrees of freedom ``identifiers`` names.
+        """
+        kept = [
+            (identifier, state)
+            for identifier, state in zip(self.ids, self.states)
+            if identifier not in identifiers
+        ]
+        return WorldStateUpdate(
+            position=self.position,
+            ids=[identifier for identifier, _ in kept],
+            states=[state for _, state in kept],
+        )
+
 
 @dataclass(kw_only=True)
 class ModificationBlock(Message):
