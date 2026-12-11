@@ -9,12 +9,12 @@ from dataclasses import dataclass, field
 
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
-from typing_extensions import Union
 
 from semantic_digital_twin.adapters.ros.latest_message_subscriber import (
     LatestMessageSubscriber,
     MessageType,
 )
+from semantic_digital_twin.adapters.ros.exceptions import BaseWithoutDriveError
 from semantic_digital_twin.adapters.ros.tfwrapper import TFWrapper
 from semantic_digital_twin.adapters.ros.ros2_node import HasROS2Node
 from semantic_digital_twin.exceptions import (
@@ -32,8 +32,10 @@ from krrood_spatial_math.spatial_types import (
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     Connection6DoF,
-    DifferentialDrive,
-    OmniDrive,
+    WheeledDrive,
+)
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
 )
 
 # %% base classes
@@ -196,18 +198,32 @@ class LatestJointPositionSource(
 @dataclass(kw_only=True)
 class OdometrySynchronizer(TopicInputSynchronizer[Odometry]):
     """
-    Writes the pose of an odometry message into a drive connection.
+    Writes the pose of an odometry message into the drive of a mobile base.
     """
 
-    connection: Union[OmniDrive, DifferentialDrive] = field(kw_only=True)
+    base: KinematicStructureEntity
     """
-    The drive connection whose origin follows the odometry.
+    The body whose pose in the odometry frame the messages report, attached to its
+    parent by a drive.
+
+    .. note:: Moving the base under another parent, such as a robot boarding an
+        elevator, gives it a new drive, and the odometry is written into that one.
     """
+
+    def __post_init__(self) -> None:
+        """
+        :raises BaseWithoutDriveError: If the base is not attached by a drive.
+        """
+        if not isinstance(self.base.parent_connection, WheeledDrive):
+            raise BaseWithoutDriveError(base=self.base)
+        super().__post_init__()
 
     def apply_message(self, *, message: Odometry) -> None:
         pose = message.pose.pose
-        self.connection.origin = (
-            HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
+        drive = self.base.parent_connection
+        drive.origin = (
+            drive.parent_T_connection_expression
+            @ HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
                 pos_x=pose.position.x,
                 pos_y=pose.position.y,
                 pos_z=pose.position.z,

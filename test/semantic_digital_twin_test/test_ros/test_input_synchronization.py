@@ -26,6 +26,7 @@ from semantic_digital_twin.adapters.ros.input_synchronization import (
     TfFrameSynchronizer,
     TopicInputSynchronizer,
 )
+from semantic_digital_twin.adapters.ros.exceptions import BaseWithoutDriveError
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.exceptions import (
     AlreadyTrackedByTfFrameError,
@@ -149,6 +150,24 @@ def omni_drive_world() -> World:
             connection=OmniDrive.create_with_dofs(world=world, parent=root, child=base)
         )
     return world
+
+
+@pytest.fixture()
+def omni_drive_world_with_cabin(omni_drive_world: World) -> World:
+    """
+    :func:`omni_drive_world` with a cabin that can be moved anywhere, standing apart
+    from the base.
+    """
+    with omni_drive_world.modify_world():
+        cabin = Body(name=PrefixedName(name="cabin"))
+        cabin_connection = Connection6DoF.create_with_dofs(
+            world=omni_drive_world, parent=omni_drive_world.root, child=cabin
+        )
+        omni_drive_world.add_connection(connection=cabin_connection)
+    cabin_connection.origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        x=0.5, y=3.0, reference_frame=omni_drive_world.root
+    )
+    return omni_drive_world
 
 
 @pytest.fixture()
@@ -440,7 +459,7 @@ def test_an_input_that_already_rewrites_hands_out_itself(
         world=omni_drive_world,
         node=rclpy_node,
         topic_name="odom",
-        connection=omni_drive_world.get_connection_by_name(name="root_T_base"),
+        base=omni_drive_world.get_body_by_name(name="base"),
     )
 
     assert source.rewriting_every_cycle() is source
@@ -476,7 +495,7 @@ def test_closing_the_source_of_a_base_destroys_its_subscription(
         world=omni_drive_world,
         node=rclpy_node,
         topic_name="odom",
-        connection=omni_drive_world.get_connection_by_name(name="root_T_base"),
+        base=omni_drive_world.get_body_by_name(name="base"),
     )
     subscription = source.subscription
 
@@ -614,7 +633,7 @@ def test_a_reader_of_another_message_type_does_not_join_the_subscription(
             world=omni_drive_world,
             node=rclpy_node,
             topic_name="shared_name",
-            connection=omni_drive_world.get_connection_by_name(name="root_T_base"),
+            base=omni_drive_world.get_body_by_name(name="base"),
         )
 
     assert joint_state_reader.subscription.callback.receivers == [
@@ -653,7 +672,7 @@ def test_the_source_of_a_base_writes_the_reported_pose_into_the_drive(
         world=omni_drive_world,
         node=rclpy_node,
         topic_name="odom",
-        connection=connection,
+        base=connection.child,
     )
     source.latest_message = odometry_message(expected_pose)
 
@@ -676,7 +695,7 @@ def test_odometry_synchronizer_writes_the_pose_into_the_drive(
         world=omni_drive_world,
         node=rclpy_node,
         topic_name="odom",
-        connection=connection,
+        base=connection.child,
     )
     synchronizer.latest_message = odometry_message(expected_pose)
 
@@ -686,6 +705,90 @@ def test_odometry_synchronizer_writes_the_pose_into_the_drive(
         expected_pose.to_np().astype(float),
         atol=1e-9,
     )
+
+
+def test_odometry_follows_a_base_moved_under_another_parent(
+    rclpy_node, omni_drive_world_with_cabin: World
+):
+    """
+    Moving the base under another parent replaces its drive, and the odometry has to
+    reach the drive it has now.
+    """
+    world = omni_drive_world_with_cabin
+    base = world.get_body_by_name(name="base")
+    synchronizer = OdometrySynchronizer(
+        world=world,
+        node=rclpy_node,
+        topic_name="odom",
+        base=base,
+    )
+    world.move_branch(branch_root=base, new_parent=world.get_body_by_name(name="cabin"))
+    reported_pose = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        x=0.5, y=2.5, yaw=1.5
+    )
+    synchronizer.latest_message = odometry_message(reported_pose)
+
+    assert synchronizer.apply() is True
+    assert_allclose(
+        base.global_transform.to_np().astype(float),
+        reported_pose.to_np().astype(float),
+        atol=1e-9,
+    )
+
+
+def test_odometry_of_a_base_moved_under_another_parent_moves_with_that_parent(
+    rclpy_node, omni_drive_world_with_cabin: World
+):
+    """
+    The odometry stays relative to where the new parent was when the base was moved
+    under it, so the base rides along when that parent moves.
+    """
+    world = omni_drive_world_with_cabin
+    base = world.get_body_by_name(name="base")
+    cabin = world.get_body_by_name(name="cabin")
+    synchronizer = OdometrySynchronizer(
+        world=world,
+        node=rclpy_node,
+        topic_name="odom",
+        base=base,
+    )
+    world.move_branch(branch_root=base, new_parent=cabin)
+    root_T_cabin_on_boarding = cabin.global_transform
+    cabin.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=0.5, y=3.0, z=4.0, reference_frame=world.root
+        )
+    )
+    reported_pose = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        x=0.5, y=2.5, yaw=1.5
+    )
+    synchronizer.latest_message = odometry_message(reported_pose)
+
+    synchronizer.apply()
+
+    expected_pose = (
+        cabin.global_transform @ root_T_cabin_on_boarding.inverse() @ reported_pose
+    )
+    assert_allclose(
+        base.global_transform.to_np().astype(float),
+        expected_pose.to_np().astype(float),
+        atol=1e-9,
+    )
+
+
+def test_odometry_of_a_base_without_a_drive_is_rejected(
+    rclpy_node: Node, omni_drive_world_with_cabin: World
+) -> None:
+    """
+    Odometry can only be written into a drive, so a base attached otherwise is refused.
+    """
+    with pytest.raises(BaseWithoutDriveError):
+        OdometrySynchronizer(
+            world=omni_drive_world_with_cabin,
+            node=rclpy_node,
+            topic_name="odom",
+            base=omni_drive_world_with_cabin.get_body_by_name(name="cabin"),
+        )
 
 
 # %% writing tf into the world
