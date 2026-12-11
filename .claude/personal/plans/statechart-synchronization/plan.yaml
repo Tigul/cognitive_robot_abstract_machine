@@ -63,32 +63,23 @@ tracks:
   name: Generic modification log
   wave: consolidation
 items:
-- id: statechart-synchronizer
-  title: 'A statechart synchronizer: Giskard publishes, the client follows'
-  branch: statechart-sync/statechart-synchronizer
-  pull_request_number: 1141
-  track: synchronizer
-  depends_on: []
-  status: in_progress
-  notes: 'cram2#1141 (was Tigul#22). One shared topic for all statecharts, receivers filter
-    by statechart id; TopicConnection and SharedTopicConnection in krrood_synchronization.ros;
-    cramph.ros StatechartTopic and StatechartSynchronizerOnTopic. Giskard publishes, the client
-    follows and waits for the result''s STATECHART_POSITION. Child choices keep the side topic
-    and the feedback keeps its payload for the inspector until later items. Next: review;
-    the user discusses the api-breaks with the code owners.
-
-    '
 - id: giskard-and-executor-as-peers
-  title: 'Statechart peers: partitioned ticking, cancellation, shared clock, inspector on the topic'
+  title: 'Statechart peers: partitioned ticking, cancellation, shared clock, inspector on
+    the topic'
   branch: statechart-sync/giskard-and-executor-as-peers
   pull_request_number: 29
   repository: Tigul/cognitive_robot_abstract_machine
   track: synchronizer
-  depends_on:
-  - statechart-synchronizer
+  depends_on: []
   status: in progress
   session: local session a5274d5e-6c0e-4884-871b-4b64149a55e5
-  notes: 'Holds the rest of the plan (user, 2026-12-10): partitioned ticking (coraplex ticks its own nodes on the robot, Giskard only motion nodes; cross-peer conditions read life cycle and observation, one message late), cancellation and peer liveness, a common history clock, and the inspector joining a running statechart from a snapshot on the topic; the feedback payloads and ReportedStatechart are gone. All steps pushed, base and cram2/main merged. Promoted once cram2#1141 lands. Open: the 0.5 s node_states_repeat_period. Labels: api-break, new-feature, bug-fix.'
+  notes: 'Holds the rest of the plan (user, 2026-12-10): partitioned ticking (coraplex ticks
+    its own nodes on the robot, Giskard only motion nodes; cross-peer conditions read life
+    cycle and observation, one message late), cancellation and peer liveness, a common history
+    clock, and the inspector joining a running statechart from a snapshot on the topic; the
+    feedback payloads and ReportedStatechart are gone. All steps pushed, base and cram2/main
+    merged. Promoted once cram2#1141 lands. Open: the 0.5 s node_states_repeat_period. Labels:
+    api-break, new-feature, bug-fix.'
 - id: partitioned-ticking
   title: Each peer ticks only the nodes it owns
   branch: null
@@ -97,7 +88,8 @@ items:
   depends_on:
   - giskard-and-executor-as-peers
   status: in progress
-  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR.'
+  notes: Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so
+    the rest of the plan lands as one PR.
 - id: peer-liveness-and-cancellation
   title: Notice a peer that left, and cancel across peers
   branch: null
@@ -106,7 +98,9 @@ items:
   depends_on:
   - partitioned-ticking
   status: in progress
-  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR. Covers both: a peer that leaves cancels the statechart on the others, and a CancelStatechart reaches every peer.'
+  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so
+    the rest of the plan lands as one PR. Covers both: a peer that leaves cancels the statechart
+    on the others, and a CancelStatechart reaches every peer.'
 - id: merged-history-clock
   title: Merge the state histories of all peers on a common clock
   branch: null
@@ -115,7 +109,8 @@ items:
   depends_on:
   - partitioned-ticking
   status: in progress
-  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR.'
+  notes: Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so
+    the rest of the plan lands as one PR.
 - id: generic-modification-log
   title: One generic modification log for the world and the statechart
   branch: null
@@ -135,9 +130,9 @@ items:
   branch: null
   pull_request_number: null
   track: synchronizer
-  depends_on:
-  - statechart-synchronizer
+  depends_on: []
   status: in progress
   recommended_model: opus
-  notes: 'Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so the rest of the plan lands as one PR.'
-landed_item_count: 7
+  notes: Folded into giskard-and-executor-as-peers (Tigul#29) by the user, 2026-12-10, so
+    the rest of the plan lands as one PR.
+landed_item_count: 8

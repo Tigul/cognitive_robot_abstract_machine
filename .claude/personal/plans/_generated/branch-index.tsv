@@ -2,7 +2,6 @@ move-branch-modification	ra-fetch-upstream
 diff-drive-base-goal	ra-fetch-upstream
 elevator-regions-and-levels	ra-fetch-upstream
 ignore-state-of-removed-dofs	ra-fetch-upstream
-statechart-sync/statechart-synchronizer	statechart-synchronization
 statechart-sync/giskard-and-executor-as-peers	statechart-synchronization
 plan-cramp-second-iter	statechart-unification
 statechart-plan-parity	statechart-unification
