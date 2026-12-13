@@ -38,7 +38,14 @@ Every change of the plan's statechart publishes one `diagnostic_msgs/DiagnosticA
 
 - The first status is named `plan`. Its message is `RUNNING`, `SUCCEEDED` or `FAILED`.
 - Each following status is one node, named by its unique name. Its message is the
-  node's life cycle state, and its value `observation` is what the node observes.
+  node's life cycle state. Its values are what the node observes (`observation`),
+  whether it is an `action`, a `task` or a `monitor` (`kind`), the node holding it
+  (`parent`), the action it belongs to (`action`), the nodes its conditions read
+  (`depends_on`) and, for an action, its `parameters`.
+
+The dashboard shows the innermost actions running now with their parameters, the
+steps of those actions and the monitors as tiles, the statechart as a graph colored by
+life cycle state, and the actions over time.
 
 The broker only receives what a publisher sends after it has discovered it, about a
 second after the publisher appears. Of what was sent before, only the latest state

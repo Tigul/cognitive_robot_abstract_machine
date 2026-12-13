@@ -13,8 +13,41 @@
     {
       "id": 1,
       "type": "stat",
+      "title": "What the robot is doing now",
+      "description": "The innermost actions running right now, with their parameters.",
+      "gridPos": {"x": 0, "y": 0, "w": 18, "h": 7},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH nodes AS (SELECT status->>'${ctx}name' AS id, status->>'${ctx}message' AS state, (SELECT jsonb_object_agg(detail->>'key', detail->>'value') FROM jsonb_array_elements(status->'values') AS detail) AS details FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan') SELECT split_part(action.id, '#', 1) || CASE WHEN action.details->>'parameters' <> '' THEN '  ·  ' || (action.details->>'parameters') ELSE '' END AS action FROM nodes AS action WHERE action.details->>'kind' = 'action' AND action.state = 'RUNNING' AND NOT EXISTS (SELECT 1 FROM nodes AS inner_action JOIN nodes AS holder ON holder.id = inner_action.details->>'parent' WHERE inner_action.details->>'kind' = 'action' AND inner_action.state = 'RUNNING' AND holder.details->>'action' = action.id) ORDER BY action.id"
+        }
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^action$/", "values": true},
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {"valueSize": 48}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No action running",
+          "color": {"mode": "fixed", "fixedColor": "blue"}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
       "title": "Plan",
-      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 6},
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 7},
       "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
       "targets": [
         {
@@ -28,6 +61,7 @@
       "options": {
         "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^plan$/", "values": false},
         "colorMode": "background",
+        "graphMode": "none",
         "textMode": "value"
       },
       "fieldConfig": {
@@ -47,10 +81,11 @@
       }
     },
     {
-      "id": 2,
-      "type": "table",
-      "title": "Nodes",
-      "gridPos": {"x": 6, "y": 0, "w": 18, "h": 10},
+      "id": 3,
+      "type": "stat",
+      "title": "Steps of the current action",
+      "description": "The motions the robot carries out for the actions running now.",
+      "gridPos": {"x": 0, "y": 7, "w": 12, "h": 5},
       "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
       "targets": [
         {
@@ -58,16 +93,27 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT status->>'${ctx}name' AS node, status->>'${ctx}message' AS life_cycle_state, status->'values'->0->>'value' AS observation FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan'"
+          "rawSql": "WITH nodes AS (SELECT status->>'${ctx}name' AS id, status->>'${ctx}message' AS state, (SELECT jsonb_object_agg(detail->>'key', detail->>'value') FROM jsonb_array_elements(status->'values') AS detail) AS details FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan') SELECT step.id AS step, step.state FROM nodes AS step JOIN nodes AS action ON action.id = step.details->>'action' WHERE step.details->>'kind' = 'task' AND action.state = 'RUNNING' ORDER BY step.id"
         }
       ],
+      "transformations": [
+        {"id": "rowsToFields", "options": {"mappings": [{"fieldName": "step", "handlerKey": "field.name"}, {"fieldName": "state", "handlerKey": "field.value"}]}}
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/", "values": false},
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "text": {"titleSize": 12, "valueSize": 16}
+      },
       "fieldConfig": {
         "defaults": {
+          "noValue": "-",
           "mappings": [
             {
               "type": "value",
               "options": {
-                "NOT_STARTED": {"color": "text"},
+                "NOT_STARTED": {"color": "#808080"},
                 "RUNNING": {"color": "blue"},
                 "PAUSED": {"color": "yellow"},
                 "SUCCEEDED": {"color": "green"},
@@ -77,19 +123,15 @@
             }
           ]
         },
-        "overrides": [
-          {
-            "matcher": {"id": "byName", "options": "life_cycle_state"},
-            "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background"}}]
-          }
-        ]
+        "overrides": []
       }
     },
     {
-      "id": 3,
-      "type": "state-timeline",
-      "title": "Life cycle states over time",
-      "gridPos": {"x": 0, "y": 10, "w": 24, "h": 14},
+      "id": 4,
+      "type": "stat",
+      "title": "Monitors",
+      "description": "The nodes watching how the plan goes and deciding how it goes on.",
+      "gridPos": {"x": 12, "y": 7, "w": 12, "h": 5},
       "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
       "targets": [
         {
@@ -97,7 +139,77 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT history.modified_at AS time, status->>'${ctx}name' AS node, status->>'${ctx}message' AS state FROM troe_attrs AS history, jsonb_array_elements(history.v_compound->'status') AS status WHERE history.attr_name = '${ctx}planState' AND $__timeFilter(history.modified_at) ORDER BY history.modified_at"
+          "rawSql": "WITH nodes AS (SELECT status->>'${ctx}name' AS id, status->>'${ctx}message' AS state, (SELECT jsonb_object_agg(detail->>'key', detail->>'value') FROM jsonb_array_elements(status->'values') AS detail) AS details FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan') SELECT id AS monitor, state FROM nodes WHERE details->>'kind' = 'monitor' ORDER BY id"
+        }
+      ],
+      "transformations": [
+        {"id": "rowsToFields", "options": {"mappings": [{"fieldName": "monitor", "handlerKey": "field.name"}, {"fieldName": "state", "handlerKey": "field.value"}]}}
+      ],
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/", "values": false},
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "text": {"titleSize": 12, "valueSize": 14}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "-",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "NOT_STARTED": {"color": "#808080"},
+                "RUNNING": {"color": "blue"},
+                "PAUSED": {"color": "yellow"},
+                "SUCCEEDED": {"color": "green"},
+                "FAILED": {"color": "red"},
+                "INTERRUPTED": {"color": "orange"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "nodeGraph",
+      "title": "Statechart",
+      "description": "Every node of the plan, colored by its life cycle state. Grey arrows lead from a node to the nodes it holds, blue arrows from a node to the nodes whose conditions read it.",
+      "gridPos": {"x": 0, "y": 12, "w": 24, "h": 14},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
+      "targets": [
+        {
+          "refId": "nodes",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH nodes AS (SELECT status->>'${ctx}name' AS id, status->>'${ctx}message' AS state, (SELECT jsonb_object_agg(detail->>'key', detail->>'value') FROM jsonb_array_elements(status->'values') AS detail) AS details FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan') SELECT id, split_part(id, '#', 1) AS title, (details->>'kind') || ' · ' || state AS subtitle, CASE state WHEN 'RUNNING' THEN '#3274D9' WHEN 'SUCCEEDED' THEN '#56A64B' WHEN 'FAILED' THEN '#E02F44' WHEN 'INTERRUPTED' THEN '#FF9830' WHEN 'PAUSED' THEN '#FADE2A' ELSE '#808080' END AS color FROM nodes"
+        },
+        {
+          "refId": "edges",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH nodes AS (SELECT status->>'${ctx}name' AS id, (SELECT jsonb_object_agg(detail->>'key', detail->>'value') FROM jsonb_array_elements(status->'values') AS detail) AS details FROM (SELECT v_compound FROM troe_attrs WHERE attr_name = '${ctx}planState' ORDER BY modified_at DESC LIMIT 1) AS latest, jsonb_array_elements(latest.v_compound->'status') AS status WHERE status->>'${ctx}name' <> 'plan') SELECT (details->>'parent') || ' holds ' || id AS id, details->>'parent' AS source, id AS target, '#808080' AS color FROM nodes WHERE details->>'parent' <> '' UNION ALL SELECT read_node || ' is read by ' || id, read_node, id, '#3274D9' FROM nodes, unnest(string_to_array(details->>'depends_on', ',')) AS read_node WHERE details->>'depends_on' <> ''"
+        }
+      ],
+      "options": {"layoutAlgorithm": "layered", "nodes": {}, "edges": {}}
+    },
+    {
+      "id": 6,
+      "type": "state-timeline",
+      "title": "Actions over time",
+      "gridPos": {"x": 0, "y": 26, "w": 24, "h": 8},
+      "datasource": {"type": "grafana-postgresql-datasource", "uid": "troe"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT history.modified_at AS time, status->>'${ctx}name' AS node, status->>'${ctx}message' AS state FROM troe_attrs AS history, jsonb_array_elements(history.v_compound->'status') AS status WHERE history.attr_name = '${ctx}planState' AND $__timeFilter(history.modified_at) AND (status->>'${ctx}name' = 'plan' OR status->'values' @> '[{\"key\": \"kind\", \"value\": \"action\"}]') ORDER BY history.modified_at"
         }
       ],
       "transformations": [
@@ -110,7 +222,7 @@
             {
               "type": "value",
               "options": {
-                "NOT_STARTED": {"color": "text"},
+                "NOT_STARTED": {"color": "#808080"},
                 "RUNNING": {"color": "blue"},
                 "PAUSED": {"color": "yellow"},
                 "SUCCEEDED": {"color": "green"},
