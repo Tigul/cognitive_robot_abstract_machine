@@ -1,4 +1,3 @@
-move-branch-modification	ra-fetch-upstream
 diff-drive-base-goal	ra-fetch-upstream
 elevator-regions-and-levels	ra-fetch-upstream
 ignore-state-of-removed-dofs	ra-fetch-upstream

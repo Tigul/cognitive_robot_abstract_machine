@@ -43,24 +43,6 @@ tracks:
   name: Demos
   wave: maps-and-demos
 items:
-- id: ros-sync-fixes
-  title: Odometry follows a base moved under another parent
-  branch: move-branch-modification
-  repository: cram2/cognitive_robot_abstract_machine
-  pull_request_number: 1174
-  track: semdt-framework
-  session: local Claude Code session 4fb7d7e2-b1b0-418e-bb85-47f25245efe3
-  depends_on: []
-  status: in progress
-  recommended_model: sonnet
-  notes: >
-    Bug fix and api-break, fixing cram2#1166: move_branch moves the branch's parent connection in
-    place, recorded as one MoveBranchModification; its id follows the new parent.
-    AddConnectionModification keeps the live connection plus where it was added, and writes its
-    JSON as added. Reviewed as Tigul#30, promoted 2026-12-09; replaces cram2#1163.
-
-    Split 2026-12-08: removed degrees of freedom fix is ignore-state-of-removed-dofs; untrack()
-    moved to ra-fetch-demos.
 - id: motion-survives-world-modification
   title: Apply another process's world model modification once the robot is at rest
   branch: null
@@ -185,7 +167,6 @@ items:
   pull_request_number: null
   track: demos
   depends_on:
-  - ros-sync-fixes
   - ignore-state-of-removed-dofs
   - motion-survives-world-modification
   - door-and-elevator-actions
@@ -215,4 +196,4 @@ items:
     the update as divergence (from 06cd329f7d). Split off ros-sync-fixes 2026-12-08.
 
     '
-landed_item_count: 3
+landed_item_count: 4
