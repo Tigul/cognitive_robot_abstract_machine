@@ -12,7 +12,7 @@ import pytest
 from giskardpy.motion_statechart.binding_policy import GoalBindingPolicy
 from cramph.data_types import ObservationStateValue, LifeCycleValue
 from giskardpy.motion_statechart.cruise_velocities import DefaultCruiseVelocity
-from giskardpy.motion_statechart.weights import DefaultWeights, VelocityScale
+from giskardpy.motion_statechart.weights import DefaultWeights
 from giskardpy.motion_statechart.tasks.drive_tasks import (
     DifferentialDriveBaseGoal,
     DrivenBaseTask,
@@ -25,15 +25,12 @@ from giskardpy.motion_statechart.tasks.cartesian_tasks import (
     CartesianOrientation,
     CartesianPosition,
     CartesianPositionStraight,
-    CartesianVelocityLimit,
-    CartesianPositionVelocityLimit,
-    CartesianRotationVelocityLimit,
     CartesianPositionTrajectory,
     DistanceAlongAxis,
 )
 from cramph.composites import Sequence, Parallel
 from giskardpy.motion_statechart.graph_node import EndMotion, MotionStatechartNode
-from cramph.node import CancelStatechart, StatechartNode
+from cramph.node import StatechartNode
 from giskardpy.motion_statechart.monitors.cartesian_monitors import PositionReached
 from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
 from giskardpy.motion_statechart.monitors.overwrite_state_monitors import (
@@ -50,18 +47,18 @@ from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.robots.hsrb import HSRB
 from krrood_spatial_math.spatial_types import (
     AxisAngle,
-    HomogeneousTransformationMatrix,
-    Vector3,
-    Point3,
+    HomogeneousTransformationMatrix3Dimensional,
+    Vector3Dimensional,
+    Point3Dimensional,
     RotationMatrix,
 )
 from semantic_digital_twin.world_description.derivatives import Derivatives
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     DifferentialDrive,
     FixedConnection,
-    PrismaticConnection,
+    ScrewAxisConnection,
 )
 from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
@@ -91,6 +88,7 @@ from cramph.executor import StatechartExecutor, TickingExecutorExtension
 from cramph.world_modification_nodes import MoveBranch
 from giskardpy.motion_control import WorldStateTrajectoryRecording
 from ..motion_control_context import add_to_statechart_with_motion_control
+from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 
 # %% holding a pose
 
@@ -114,23 +112,27 @@ class TestHoldPose:
         A link is held against a task that pulls at it, so the constraints have to be
         real ones rather than a preference the solver can trade away.
         """
-        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         start = cylinder_bot_world.compute_forward_kinematics_np(
-            cylinder_bot_world.root, bot
+            root=cylinder_bot_world.root, tip=bot
         ).copy()
         executor = self.executor_for(world=cylinder_bot_world)
         motion_statechart = Statechart(context=executor.context)
         motion_statechart.add_nodes(
             nodes=[
                 CartesianPosition(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=bot,
-                    goal_point=Point3(1, 0, 0, reference_frame=cylinder_bot_world.root),
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=bot
+                    ),
+                    goal_point=Point3Dimensional(
+                        1, 0, 0, reference_frame=cylinder_bot_world.root
+                    ),
                     weight=DefaultWeights.WEIGHT_BELOW_COLLISION_AVOIDANCE,
                 ),
                 HoldPose(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=bot,
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=bot
+                    ),
                     weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
                 ),
             ]
@@ -142,7 +144,7 @@ class TestHoldPose:
             executor.tick()
 
         reached = cylinder_bot_world.compute_forward_kinematics_np(
-            cylinder_bot_world.root, bot
+            root=cylinder_bot_world.root, tip=bot
         )
         assert np.linalg.norm(reached[:3, 3] - start[:3, 3]) < 1e-3
 
@@ -154,13 +156,16 @@ class TestHoldPose:
         must not count it among the tasks whose progress decides whether a motion is
         getting anywhere.
         """
-        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         goal = CartesianPosition(
-            root_link=cylinder_bot_world.root,
-            tip_link=bot,
-            goal_point=Point3(1, 0, 0, reference_frame=cylinder_bot_world.root),
+            kinematic_chain=KinematicChain(root=cylinder_bot_world.root, tip=bot),
+            goal_point=Point3Dimensional(
+                1, 0, 0, reference_frame=cylinder_bot_world.root
+            ),
         )
-        hold = HoldPose(root_link=cylinder_bot_world.root, tip_link=bot)
+        hold = HoldPose(
+            kinematic_chain=KinematicChain(root=cylinder_bot_world.root, tip=bot)
+        )
         together = Parallel(nodes=[goal, hold])
         progressing = StillProgressing(monitored_node=together)
         executor = self.executor_for(world=cylinder_bot_world)
@@ -179,8 +184,10 @@ class TestHoldPose:
         A held pose has no goal to reach, so it must report itself satisfied: a motion
         that ends once everything under it reached its goal would otherwise never end.
         """
-        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
-        hold = HoldPose(root_link=cylinder_bot_world.root, tip_link=bot)
+        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
+        hold = HoldPose(
+            kinematic_chain=KinematicChain(root=cylinder_bot_world.root, tip=bot)
+        )
         executor = self.executor_for(world=cylinder_bot_world)
         motion_statechart = Statechart(context=executor.context)
         motion_statechart.add_node(node=hold)
@@ -198,10 +205,9 @@ class TestHoldPose:
         A hold that a stronger task overrules no longer keeps its link in place, and has
         to say so rather than report an invariant that does not hold.
         """
-        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        bot = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         hold = HoldPose(
-            root_link=cylinder_bot_world.root,
-            tip_link=bot,
+            kinematic_chain=KinematicChain(root=cylinder_bot_world.root, tip=bot),
             weight=DefaultWeights.WEIGHT_BELOW_COLLISION_AVOIDANCE,
         )
         executor = self.executor_for(world=cylinder_bot_world)
@@ -209,9 +215,12 @@ class TestHoldPose:
         motion_statechart.add_nodes(
             nodes=[
                 CartesianPosition(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=bot,
-                    goal_point=Point3(1, 0, 0, reference_frame=cylinder_bot_world.root),
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=bot
+                    ),
+                    goal_point=Point3Dimensional(
+                        1, 0, 0, reference_frame=cylinder_bot_world.root
+                    ),
                     weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
                 ),
                 hold,
@@ -233,30 +242,27 @@ class TestHoldPose:
         only the turning is held off.
         """
         world = cylinder_bot_world
-        bot = world.get_kinematic_structure_entity_by_name("bot")
-        start = world.compute_forward_kinematics_np(world.root, bot).copy()
-        goal_point = Point3(1, 0, 0, reference_frame=world.root)
+        bot = world.get_kinematic_structure_entity_by_name(name="bot")
+        start = world.compute_forward_kinematics_np(root=world.root, tip=bot).copy()
+        goal_point = Point3Dimensional(1, 0, 0, reference_frame=world.root)
         executor = self.executor_for(world=world)
         motion_statechart = Statechart(context=executor.context)
         motion_statechart.add_nodes(
             nodes=[
                 moving := CartesianPosition(
-                    root_link=world.root,
-                    tip_link=bot,
+                    kinematic_chain=KinematicChain(root=world.root, tip=bot),
                     goal_point=goal_point,
                     weight=DefaultWeights.WEIGHT_BELOW_COLLISION_AVOIDANCE,
                 ),
                 CartesianOrientation(
-                    root_link=world.root,
-                    tip_link=bot,
+                    kinematic_chain=KinematicChain(root=world.root, tip=bot),
                     goal_orientation=RotationMatrix.from_rpy(
                         yaw=np.pi / 2, reference_frame=world.root
                     ),
                     weight=DefaultWeights.WEIGHT_BELOW_COLLISION_AVOIDANCE,
                 ),
                 HoldOrientation(
-                    root_link=world.root,
-                    tip_link=bot,
+                    kinematic_chain=KinematicChain(root=world.root, tip=bot),
                     weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
                 ),
             ]
@@ -266,7 +272,7 @@ class TestHoldPose:
         executor.compile(statechart=motion_statechart)
         executor.tick_until_end()
 
-        reached = world.compute_forward_kinematics_np(world.root, bot)
+        reached = world.compute_forward_kinematics_np(root=world.root, tip=bot)
         np.testing.assert_allclose(
             reached[:3, 3], goal_point.to_np()[:3], atol=moving.threshold
         )
@@ -334,31 +340,84 @@ def peak_angle_per_tick_towards_roll_goal(world: World, angle: float) -> float:
     :param angle: How far the goal is rolled away from the current orientation.
     :return: The largest angle the gripper turned within one control cycle.
     """
-    tip = world.get_kinematic_structure_entity_by_name("r_gripper_tool_frame")
-    root = world.get_kinematic_structure_entity_by_name("base_link")
+    tip = world.get_kinematic_structure_entity_by_name(name="r_gripper_tool_frame")
+    root = world.get_kinematic_structure_entity_by_name(name="base_link")
     executor = StatechartExecutor(
         context=StatechartContext(world=world), extensions=[MotionControl()]
     )
     motion_statechart = Statechart(context=executor.context)
     orientation_goal = CartesianOrientation(
-        root_link=root,
-        tip_link=tip,
+        kinematic_chain=KinematicChain(root=root, tip=tip),
         goal_orientation=RotationMatrix.from_axis_angle(
-            AxisAngle(Vector3.X(), angle, reference_frame=tip)
+            axis_angle=AxisAngle(Vector3Dimensional.X(), angle, reference_frame=tip)
         ),
     )
     motion_statechart.add_node(node=orientation_goal)
     motion_statechart.add_node(node=EndMotion.when_true(node=orientation_goal))
     executor.compile(statechart=motion_statechart)
 
-    rotations = [world.compute_forward_kinematics_np(root, tip)[:3, :3].copy()]
-    while not executor.statechart.is_ended():
-        executor.tick()
-        rotations.append(world.compute_forward_kinematics_np(root, tip)[:3, :3].copy())
     return max(
-        np.arccos(np.clip((np.trace(before.T @ after) - 1) / 2, -1, 1))
-        for before, after in zip(rotations, rotations[1:])
+        TipMotion.record_until_end(
+            executor=executor, root_link=root, tip_link=tip
+        ).angles_per_tick()
     )
+
+
+@dataclass(kw_only=True)
+class TipMotion:
+    """
+    The poses a tip passed through, one per control cycle, from before the first tick
+    until the motion ended.
+    """
+
+    transforms: list[np.ndarray]
+    """
+    The 4x4 transforms of the tip relative to the root, one per control cycle.
+    """
+
+    @classmethod
+    def record_until_end(
+        cls,
+        *,
+        executor: StatechartExecutor,
+        root_link: KinematicStructureEntity,
+        tip_link: KinematicStructureEntity,
+    ) -> TipMotion:
+        """
+        Ticks a compiled executor until its statechart ends, recording the tip.
+        """
+        world = executor.context.world
+        transforms = [
+            world.compute_forward_kinematics_np(root=root_link, tip=tip_link).copy()
+        ]
+        while not executor.statechart.is_ended():
+            executor.tick()
+            transforms.append(
+                world.compute_forward_kinematics_np(root=root_link, tip=tip_link).copy()
+            )
+        return cls(transforms=transforms)
+
+    def distances_per_tick(self) -> list[float]:
+        """
+        :return: How far the tip moved within each control cycle.
+        """
+        return [
+            float(np.linalg.norm(after[:3, 3] - before[:3, 3]))
+            for before, after in zip(self.transforms, self.transforms[1:])
+        ]
+
+    def angles_per_tick(self) -> list[float]:
+        """
+        :return: How far the tip turned within each control cycle.
+        """
+        return [
+            float(
+                np.arccos(
+                    np.clip((np.trace(before[:3, :3].T @ after[:3, :3]) - 1) / 2, -1, 1)
+                )
+            )
+            for before, after in zip(self.transforms, self.transforms[1:])
+        ]
 
 
 def record_tip_path(
@@ -380,7 +439,9 @@ def record_tip_path(
     life_cycle_state = executor.statechart.life_cycle_state
 
     def tip_position() -> np.ndarray:
-        return world.compute_forward_kinematics_np(root_link, tip_link)[:3, 3].copy()
+        return world.compute_forward_kinematics_np(root=root_link, tip=tip_link)[
+            :3, 3
+        ].copy()
 
     path = []
     if life_cycle_state[task] == LifeCycleValue.RUNNING:
@@ -402,17 +463,21 @@ class TestCartesianPositionTrajectory:
     Following a trajectory of Cartesian positions.
     """
 
-    def _points_to_np(self, *, positions: list[Point3] | np.ndarray) -> np.ndarray:
+    def _points_to_np(
+        self, *, positions: list[Point3Dimensional] | np.ndarray
+    ) -> np.ndarray:
         """
-        Convert a sequence of `Point3` or an `ndarray` of shape (N, 3) into an `ndarray`
-        of shape (N, 3).
+        Convert a sequence of `Point3Dimensional` or an `ndarray` of shape (N, 3) into
+        an `ndarray` of shape (N, 3).
         """
         if isinstance(positions, np.ndarray):
             if positions.ndim != 2 or positions.shape[1] != 3:
                 raise ValueError("positions ndarray must have shape (N, 3)")
             return positions.astype(float)
         pts = [
-            p.to_np()[:-1] if isinstance(p, Point3) else np.asarray(p, dtype=float)
+            p.to_np()[:-1]
+            if isinstance(p, Point3Dimensional)
+            else np.asarray(p, dtype=float)
             for p in positions
         ]
         arr = np.vstack(pts).astype(float)
@@ -423,7 +488,7 @@ class TestCartesianPositionTrajectory:
     def compare_trajectories(
         self,
         *,
-        positions: list[Point3] | np.ndarray,
+        positions: list[Point3Dimensional] | np.ndarray,
         world_state_trajectory: WorldStateTrajectory,
         root_link: KinematicStructureEntity,
         tip_link: KinematicStructureEntity,
@@ -432,13 +497,11 @@ class TestCartesianPositionTrajectory:
         """
         Compare an executed Cartesian path against a reference list of positions.
 
-        The executed path is reconstructed from the `world_state_trajectory` by
-        computing forward kinematics for `tip_link` in the `root_link` frame at each
-        recorded state. For each executed point, the minimum Euclidean distance to the
-        reference path is computed and asserted to be within `tolerance`.
+        Asserts that the minimum Euclidean distance from each executed point to the
+        reference path is within `tolerance`.
 
-        :param positions: Reference path as `Point3` iterable or an array of shape (N,
-            3). All points are with respect to root_link
+        :param positions: Reference path as `Point3Dimensional` iterable or an array of
+            shape (N, 3). All points are with respect to root_link
         :param world_state_trajectory: Recorded joint-space trajectory with access to
             the world.
         :param root_link: Root kinematic frame for forward kinematics.
@@ -455,10 +518,12 @@ class TestCartesianPositionTrajectory:
         for state_view in world_state_trajectory.values():
             # Temporarily set the world's state to the recorded one
             for derivative in Derivatives:
-                world.state.set_derivative(derivative, state_view.data[derivative, :])
+                world.state.set_derivative(
+                    derivative=derivative, new_state=state_view.data[derivative, :]
+                )
             world.notify_state_change()
             p = (
-                world.compute_forward_kinematics(root_link, tip_link)
+                world.compute_forward_kinematics(root=root_link, tip=tip_link)
                 .position.evaluate()[:-1]
                 .astype(float)
             )
@@ -475,6 +540,10 @@ class TestCartesianPositionTrajectory:
         assert np.max(distances) <= tolerance
 
     def test_cartesian_position_trajectory_spiral(self, *, cylinder_bot_world: World):
+        """
+        The cylinder bot's tip follows a spiral of ten thousand points that widens as it
+        turns.
+        """
         points = []
         growth_factor = 0.05  # tunes how fast the spiral radius grows
 
@@ -482,7 +551,7 @@ class TestCartesianPositionTrajectory:
             angle = step * np.pi / 5000.0
             radius = growth_factor * angle  # radius grows linearly with the angle
             points.append(
-                Point3(
+                Point3Dimensional(
                     radius * np.cos(angle),
                     radius * np.sin(angle),
                     0,
@@ -498,8 +567,12 @@ class TestCartesianPositionTrajectory:
         )
         motion_statechart = Statechart(context=executor.context)
         cartesian_trajectory = CartesianPositionTrajectory(
-            root_link=cylinder_bot_world.root,
-            tip_link=cylinder_bot_world.get_kinematic_structure_entity_by_name("bot"),
+            kinematic_chain=KinematicChain(
+                root=cylinder_bot_world.root,
+                tip=cylinder_bot_world.get_kinematic_structure_entity_by_name(
+                    name="bot"
+                ),
+            ),
             goal_points=points,
         )
         motion_statechart.add_node(node=cartesian_trajectory)
@@ -512,18 +585,21 @@ class TestCartesianPositionTrajectory:
             world_state_trajectory=executor.require_extension(
                 extension_type=WorldStateTrajectoryRecording
             ).plotter.world_state_trajectory,
-            root_link=cartesian_trajectory.root_link,
-            tip_link=cartesian_trajectory.tip_link,
+            root_link=cartesian_trajectory.kinematic_chain.root,
+            tip_link=cartesian_trajectory.kinematic_chain.tip,
         )
 
     def test_cartesian_position_trajectory_circle(self, *, cylinder_bot_world: World):
+        """
+        The cylinder bot's tip follows a circle of five thousand points.
+        """
         points = []
         radius = 0.1
 
         for step in range(5000):
             angle = step * np.pi / 500.0
             points.append(
-                Point3(
+                Point3Dimensional(
                     radius * np.cos(angle),
                     radius * np.sin(angle),
                     0,
@@ -539,8 +615,12 @@ class TestCartesianPositionTrajectory:
         )
         motion_statechart = Statechart(context=executor.context)
         cartesian_trajectory = CartesianPositionTrajectory(
-            root_link=cylinder_bot_world.root,
-            tip_link=cylinder_bot_world.get_kinematic_structure_entity_by_name("bot"),
+            kinematic_chain=KinematicChain(
+                root=cylinder_bot_world.root,
+                tip=cylinder_bot_world.get_kinematic_structure_entity_by_name(
+                    name="bot"
+                ),
+            ),
             goal_points=points,
             maximum_skip_ahead=20,
         )
@@ -554,8 +634,8 @@ class TestCartesianPositionTrajectory:
             world_state_trajectory=executor.require_extension(
                 extension_type=WorldStateTrajectoryRecording
             ).plotter.world_state_trajectory,
-            root_link=cartesian_trajectory.root_link,
-            tip_link=cartesian_trajectory.tip_link,
+            root_link=cartesian_trajectory.kinematic_chain.root,
+            tip_link=cartesian_trajectory.kinematic_chain.tip,
         )
 
     def test_trajectory_follows_a_goal_frame_that_moved_before_it_started(
@@ -567,8 +647,11 @@ class TestCartesianPositionTrajectory:
         first.
         """
         root = cylinder_bot_world.root
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
-        points = [Point3(0, y, 0, reference_frame=tip) for y in np.linspace(0, 0.2, 21)]
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
+        points = [
+            Point3Dimensional(0, y, 0, reference_frame=tip)
+            for y in np.linspace(0, 0.2, 21)
+        ]
 
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_world),
@@ -576,13 +659,12 @@ class TestCartesianPositionTrajectory:
         )
         motion_statechart = Statechart(context=executor.context)
         cartesian_trajectory = CartesianPositionTrajectory(
-            root_link=root, tip_link=tip, goal_points=points
+            kinematic_chain=KinematicChain(root=root, tip=tip), goal_points=points
         )
         motion_statechart.add_node(node=cartesian_trajectory)
         move_away = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
-            goal_point=Point3(-0.5, 0, 0, reference_frame=root),
+            kinematic_chain=KinematicChain(root=root, tip=tip),
+            goal_point=Point3Dimensional(-0.5, 0, 0, reference_frame=root),
         )
         motion_statechart.add_node(node=move_away)
         move_away.success_condition = move_away.observes_true
@@ -595,7 +677,7 @@ class TestCartesianPositionTrajectory:
         root_P_tip_start = move_away.goal_point.to_np()[:3]
         tip_start_P_last_point = points[-1].to_np()[:3]
         assert np.allclose(
-            cylinder_bot_world.compute_forward_kinematics_np(root, tip)[:3, 3],
+            cylinder_bot_world.compute_forward_kinematics_np(root=root, tip=tip)[:3, 3],
             root_P_tip_start + tip_start_P_last_point,
             atol=move_away.threshold + cartesian_trajectory.threshold,
         )
@@ -605,8 +687,11 @@ class TestCartesianPositionTrajectory:
         The index advanced while following the trajectory keeps its declared type, so
         database drivers and JSON encoders that reject numpy scalars can store it.
         """
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
-        points = [Point3(0, y, 0, reference_frame=tip) for y in np.linspace(0, 0.2, 21)]
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
+        points = [
+            Point3Dimensional(0, y, 0, reference_frame=tip)
+            for y in np.linspace(0, 0.2, 21)
+        ]
 
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_world),
@@ -614,7 +699,8 @@ class TestCartesianPositionTrajectory:
         )
         motion_statechart = Statechart(context=executor.context)
         cartesian_trajectory = CartesianPositionTrajectory(
-            root_link=cylinder_bot_world.root, tip_link=tip, goal_points=points
+            kinematic_chain=KinematicChain(root=cylinder_bot_world.root, tip=tip),
+            goal_points=points,
         )
         motion_statechart.add_node(node=cartesian_trajectory)
         motion_statechart.add_node(node=EndMotion.when_true(node=cartesian_trajectory))
@@ -627,16 +713,20 @@ class TestCartesianPositionTrajectory:
     def test_cartesian_position_trajectory_spiral_pr2(
         self, *, pr2_world_state_reset: World, better_pr2_pose
     ):
+        """
+        A PR2 gripper follows a spiral given relative to the gripper itself, from a
+        seeded arm configuration.
+        """
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
 
         seed = SetSeedConfiguration(
             seed_configuration=JointState.from_str_dict(
-                better_pr2_pose, world=pr2_world_state_reset
+                mapping=better_pr2_pose, world=pr2_world_state_reset
             )
         )
         add_to_statechart_with_motion_control(seed, pr2_world_state_reset)
@@ -650,14 +740,16 @@ class TestCartesianPositionTrajectory:
                 i * np.pi / 5000.0
             )  # angle parameter; adjust divisor for tighter/looser turns
             r = a * t  # radius grows linearly with t
-            point = Point3(
+            point = Point3Dimensional(
                 r * np.cos(t),
                 r * np.sin(t),
                 0,
                 reference_frame=tip,
             )
             points.append(point)
-            root_points.append(pr2_world_state_reset.transform(point, root))
+            root_points.append(
+                pr2_world_state_reset.transform(spatial_object=point, target_frame=root)
+            )
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
             extensions=[
@@ -670,8 +762,7 @@ class TestCartesianPositionTrajectory:
         motion_statechart.add_node(
             node=(
                 cartesian_trajectory := CartesianPositionTrajectory(
-                    root_link=root,
-                    tip_link=tip,
+                    kinematic_chain=KinematicChain(root=root, tip=tip),
                     goal_points=points,
                 )
             )
@@ -685,8 +776,8 @@ class TestCartesianPositionTrajectory:
             world_state_trajectory=executor.require_extension(
                 extension_type=WorldStateTrajectoryRecording
             ).plotter.world_state_trajectory,
-            root_link=cartesian_trajectory.root_link,
-            tip_link=cartesian_trajectory.tip_link,
+            root_link=cartesian_trajectory.kinematic_chain.root,
+            tip_link=cartesian_trajectory.kinematic_chain.tip,
         )
 
 
@@ -696,7 +787,10 @@ class TestCartesianTasks:
     """
 
     def test_simple_cartesian_pose(self, *, cylinder_bot_world: World):
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        """
+        A pose goal of the cylinder bot ends with the bot at the goal pose.
+        """
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
 
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_world),
@@ -706,9 +800,10 @@ class TestCartesianTasks:
         motion_statechart.add_nodes(
             nodes=[
                 goal := CartesianPose(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=tip,
-                    goal_pose=Pose.from_xyz_rpy(
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=tip
+                    ),
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(
                         x=1, reference_frame=cylinder_bot_world.root
                     ),
                 ),
@@ -720,9 +815,11 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         assert np.allclose(
-            cylinder_bot_world.compute_forward_kinematics(cylinder_bot_world.root, tip),
+            cylinder_bot_world.compute_forward_kinematics(
+                root=cylinder_bot_world.root, tip=tip
+            ),
             goal.goal_pose,
-            atol=goal.translation_threshold,
+            atol=goal.position_threshold,
         )
 
     def test_orientation_threshold_decouples_rotation_tolerance(
@@ -742,8 +839,10 @@ class TestCartesianTasks:
         The orientation sub-tasks are inspected directly, because the observation of the
         enclosing :class:`Parallel` only reflects its children on the following tick.
         """
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
-        goal_pose = Pose.from_xyz_rpy(yaw=0.05, reference_frame=cylinder_bot_world.root)
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
+        goal_pose = Pose3Dimensional.from_xyz_rpy(
+            yaw=0.05, reference_frame=cylinder_bot_world.root
+        )
 
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_world),
@@ -753,17 +852,19 @@ class TestCartesianTasks:
         motion_statechart.add_nodes(
             nodes=[
                 strict := CartesianPose(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=tip,
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=tip
+                    ),
                     goal_pose=goal_pose,
-                    translation_threshold=0.01,
+                    position_threshold=0.01,
                     name="strict",
                 ),
                 loose := CartesianPose(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=tip,
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=tip
+                    ),
                     goal_pose=goal_pose,
-                    translation_threshold=0.01,
+                    position_threshold=0.01,
                     orientation_threshold=0.1,
                     name="loose",
                 ),
@@ -792,7 +893,7 @@ class TestCartesianTasks:
         A loose ``threshold`` makes the task report "reached" long before the base has
         slowed down, so the base is still moving fast when that happens.
         """
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
 
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_world),
@@ -802,12 +903,13 @@ class TestCartesianTasks:
         motion_statechart.add_nodes(
             nodes=[
                 goal := CartesianPose(
-                    root_link=cylinder_bot_world.root,
-                    tip_link=tip,
-                    goal_pose=Pose.from_xyz_rpy(
+                    kinematic_chain=KinematicChain(
+                        root=cylinder_bot_world.root, tip=tip
+                    ),
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(
                         x=1, reference_frame=cylinder_bot_world.root
                     ),
-                    translation_threshold=0.5,
+                    position_threshold=0.5,
                 ),
             ]
         )
@@ -844,6 +946,10 @@ class TestCartesianTasks:
         )
 
     def test_long_goal(self, *, pr2_world_state_reset: World):
+        """
+        A pose goal fifty meters away, run beside a joint goal for the arms, is reached
+        in the end.
+        """
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
             extensions=[MotionControl()],
@@ -852,17 +958,19 @@ class TestCartesianTasks:
         motion_statechart.add_nodes(
             nodes=[
                 cart_goal := CartesianPose(
-                    root_link=pr2_world_state_reset.root,
-                    tip_link=pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-                        "base_footprint"
+                    kinematic_chain=KinematicChain(
+                        root=pr2_world_state_reset.root,
+                        tip=pr2_world_state_reset.get_kinematic_structure_entity_by_name(
+                            name="base_footprint"
+                        ),
                     ),
-                    goal_pose=Pose.from_xyz_rpy(
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(
                         x=50, reference_frame=pr2_world_state_reset.root
                     ),
                 ),
                 JointPositionList(
                     goal_state=JointState.from_str_dict(
-                        {
+                        mapping={
                             PR2Joint.TORSO_LIFT: 0.2999225173357618,
                             PR2Joint.HEAD_PAN: 0.042,
                             PR2Joint.HEAD_TILT: -0.37,
@@ -894,14 +1002,20 @@ class TestCartesianTasks:
         assert cart_goal.observation_state == ObservationStateValue.TRUE
 
     def test_cart_goal_1eef(self, *, pr2_world_state_reset: World):
+        """
+        A pose goal of the PR2's right gripper relative to its base ends with the
+        gripper at the goal pose.
+        """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
-        tip_goal = Pose.from_xyz_quaternion(pos_x=-0.2, reference_frame=tip)
-        expected = pr2_world_state_reset.transform(tip_goal, root)
+        tip_goal = Pose3Dimensional.from_xyz_quaternion(pos_x=-0.2, reference_frame=tip)
+        expected = pr2_world_state_reset.transform(
+            spatial_object=tip_goal, target_frame=root
+        )
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -912,8 +1026,7 @@ class TestCartesianTasks:
         motion_statechart.add_nodes(
             nodes=[
                 cart_goal := CartesianPose(
-                    root_link=root,
-                    tip_link=tip,
+                    kinematic_chain=KinematicChain(root=root, tip=tip),
                     goal_pose=tip_goal,
                 ),
                 EndMotion.when_true(node=cart_goal),
@@ -924,9 +1037,9 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         assert np.allclose(
-            executor.context.world.compute_forward_kinematics(root, tip),
+            executor.context.world.compute_forward_kinematics(root=root, tip=tip),
             expected,
-            atol=cart_goal.translation_threshold,
+            atol=cart_goal.position_threshold,
         )
 
     def test_unreachable_goal_ends_in_a_local_minimum(
@@ -937,7 +1050,7 @@ class TestCartesianTasks:
         minimum instead of reaching it.
         """
         base_footprint = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -947,9 +1060,10 @@ class TestCartesianTasks:
         motion_statechart.add_nodes(
             nodes=[
                 cart_goal := CartesianPose(
-                    root_link=pr2_world_state_reset.root,
-                    tip_link=base_footprint,
-                    goal_pose=Pose.from_xyz_rpy(
+                    kinematic_chain=KinematicChain(
+                        root=pr2_world_state_reset.root, tip=base_footprint
+                    ),
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(
                         z=-1, reference_frame=pr2_world_state_reset.root
                     ),
                 ),
@@ -971,17 +1085,17 @@ class TestCartesianTasks:
         Goals that keep the orientation of both grippers are reached, although an
         orientation error of zero is a singularity of the rotation error.
         """
-        JointState.from_str_dict(default_pr2_pose, pr2_world_state_reset).apply_to(
-            pr2_world_state_reset
-        )
+        JointState.from_str_dict(
+            mapping=default_pr2_pose, world=pr2_world_state_reset
+        ).apply_to(world=pr2_world_state_reset)
         base_link = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_link"
+            name="base_link"
         )
         right_tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
         left_tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "l_gripper_tool_frame"
+            name="l_gripper_tool_frame"
         )
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -993,16 +1107,18 @@ class TestCartesianTasks:
                 both_grippers := Parallel(
                     nodes=[
                         CartesianPose(
-                            root_link=base_link,
-                            tip_link=right_tip,
-                            goal_pose=Pose.from_xyz_quaternion(
+                            kinematic_chain=KinematicChain(
+                                root=base_link, tip=right_tip
+                            ),
+                            goal_pose=Pose3Dimensional.from_xyz_quaternion(
                                 pos_x=-0.1, reference_frame=right_tip
                             ),
                         ),
                         CartesianPose(
-                            root_link=base_link,
-                            tip_link=left_tip,
-                            goal_pose=Pose.from_xyz_quaternion(
+                            kinematic_chain=KinematicChain(
+                                root=base_link, tip=left_tip
+                            ),
+                            goal_pose=Pose3Dimensional.from_xyz_quaternion(
                                 pos_x=-0.05, reference_frame=left_tip
                             ),
                         ),
@@ -1023,66 +1139,25 @@ class TestCartesianTasks:
         """
         A goal for one gripper relative to the other moves both arms.
         """
-        JointState.from_str_dict(default_pr2_pose, pr2_world_state_reset).apply_to(
-            pr2_world_state_reset
-        )
+        JointState.from_str_dict(
+            mapping=default_pr2_pose, world=pr2_world_state_reset
+        ).apply_to(world=pr2_world_state_reset)
         left_tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "l_gripper_tool_frame"
+            name="l_gripper_tool_frame"
         )
         right_tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
-        goal_pose = HomogeneousTransformationMatrix.from_point_rotation_matrix(
-            point=Point3(0.2, 0.0, reference_frame=left_tip),
-            rotation_matrix=RotationMatrix(
-                [[-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.0]],
+        goal_pose = (
+            HomogeneousTransformationMatrix3Dimensional.from_point_rotation_matrix(
+                point=Point3Dimensional(0.2, 0.0, reference_frame=left_tip),
+                rotation_matrix=RotationMatrix(
+                    [[-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.0]],
+                    reference_frame=left_tip,
+                ),
                 reference_frame=left_tip,
-            ),
-            reference_frame=left_tip,
-        )
-        executor = StatechartExecutor(
-            context=StatechartContext(world=pr2_world_state_reset),
-            extensions=[MotionControl()],
-        )
-        motion_statechart = Statechart(context=executor.context)
-        motion_statechart.add_node(
-            node=(
-                cart_goal := CartesianPose(
-                    root_link=left_tip, tip_link=right_tip, goal_pose=goal_pose
-                )
             )
         )
-        motion_statechart.add_node(node=EndMotion.when_true(node=cart_goal))
-
-        executor.compile(statechart=motion_statechart)
-        executor.tick_until_end()
-
-        assert np.allclose(
-            pr2_world_state_reset.compute_forward_kinematics(left_tip, right_tip),
-            goal_pose,
-            atol=cart_goal.translation_threshold,
-        )
-
-    def test_root_link_not_equal_chain_root(
-        self, *, pr2_world_state_reset: World
-    ) -> None:
-        """
-        A goal whose root link is in the middle of the kinematic chain moves only the
-        joints below it.
-        """
-        torso_lift_link = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "torso_lift_link"
-        )
-        right_tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
-        )
-        base_footprint = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
-        )
-        goal_pose = Pose.from_xyz_rpy(
-            x=0.8, y=-0.5, z=1.0, reference_frame=base_footprint
-        )
-        expected = pr2_world_state_reset.transform(goal_pose, torso_lift_link)
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
             extensions=[MotionControl()],
@@ -1091,7 +1166,8 @@ class TestCartesianTasks:
         motion_statechart.add_node(
             node=(
                 cart_goal := CartesianPose(
-                    root_link=torso_lift_link, tip_link=right_tip, goal_pose=goal_pose
+                    kinematic_chain=KinematicChain(root=left_tip, tip=right_tip),
+                    goal_pose=goal_pose,
                 )
             )
         )
@@ -1102,10 +1178,58 @@ class TestCartesianTasks:
 
         assert np.allclose(
             pr2_world_state_reset.compute_forward_kinematics(
-                torso_lift_link, right_tip
+                root=left_tip, tip=right_tip
+            ),
+            goal_pose,
+            atol=cart_goal.position_threshold,
+        )
+
+    def test_root_link_not_equal_chain_root(
+        self, *, pr2_world_state_reset: World
+    ) -> None:
+        """
+        A goal whose root link is in the middle of the kinematic chain moves only the
+        joints below it.
+        """
+        torso_lift_link = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
+            name="torso_lift_link"
+        )
+        right_tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
+            name="r_gripper_tool_frame"
+        )
+        base_footprint = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
+            name="base_footprint"
+        )
+        goal_pose = Pose3Dimensional.from_xyz_rpy(
+            x=0.8, y=-0.5, z=1.0, reference_frame=base_footprint
+        )
+        expected = pr2_world_state_reset.transform(
+            spatial_object=goal_pose, target_frame=torso_lift_link
+        )
+        executor = StatechartExecutor(
+            context=StatechartContext(world=pr2_world_state_reset),
+            extensions=[MotionControl()],
+        )
+        motion_statechart = Statechart(context=executor.context)
+        motion_statechart.add_node(
+            node=(
+                cart_goal := CartesianPose(
+                    kinematic_chain=KinematicChain(root=torso_lift_link, tip=right_tip),
+                    goal_pose=goal_pose,
+                )
+            )
+        )
+        motion_statechart.add_node(node=EndMotion.when_true(node=cart_goal))
+
+        executor.compile(statechart=motion_statechart)
+        executor.tick_until_end()
+
+        assert np.allclose(
+            pr2_world_state_reset.compute_forward_kinematics(
+                root=torso_lift_link, tip=right_tip
             ),
             expected,
-            atol=cart_goal.translation_threshold,
+            atol=cart_goal.position_threshold,
         )
 
     @pytest.mark.parametrize(
@@ -1126,9 +1250,9 @@ class TestCartesianTasks:
         An omnidirectional base drives sideways, diagonally and turning to its goal.
         """
         base_footprint = hsr_world_copy.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
-        goal_pose = Pose.from_xyz_rpy(
+        goal_pose = Pose3Dimensional.from_xyz_rpy(
             x=goal_x, y=goal_y, yaw=goal_yaw, reference_frame=hsr_world_copy.root
         )
         executor = StatechartExecutor(
@@ -1139,8 +1263,9 @@ class TestCartesianTasks:
         motion_statechart.add_node(
             node=(
                 cart_goal := CartesianPose(
-                    root_link=hsr_world_copy.root,
-                    tip_link=base_footprint,
+                    kinematic_chain=KinematicChain(
+                        root=hsr_world_copy.root, tip=base_footprint
+                    ),
                     goal_pose=goal_pose,
                 )
             )
@@ -1152,24 +1277,34 @@ class TestCartesianTasks:
 
         assert np.allclose(
             hsr_world_copy.compute_forward_kinematics(
-                hsr_world_copy.root, base_footprint
+                root=hsr_world_copy.root, tip=base_footprint
             ),
             goal_pose,
-            atol=cart_goal.translation_threshold,
+            atol=cart_goal.position_threshold,
         )
 
     def test_daisy_finger_tip_reaches_its_goal(
         self, *, daisy_world_copy: World, default_daisy_pose: dict[str, float]
     ) -> None:
-        JointState.from_str_dict(default_daisy_pose, daisy_world_copy).apply_to(
-            daisy_world_copy
+        """
+        A pose goal relative to the arm's base brings a Daisy finger tip to the goal
+        pose.
+        """
+        JointState.from_str_dict(
+            mapping=default_daisy_pose, world=daisy_world_copy
+        ).apply_to(world=daisy_world_copy)
+        base = daisy_world_copy.get_kinematic_structure_entity_by_name(
+            name="left_base_link"
         )
-        base = daisy_world_copy.get_kinematic_structure_entity_by_name("left_base_link")
         finger_tip = daisy_world_copy.get_kinematic_structure_entity_by_name(
-            "left_gripper_left_finger_tip_link"
+            name="left_gripper_left_finger_tip_link"
         )
-        goal_pose = Pose.from_xyz_axis_angle(z=0.2, reference_frame=finger_tip)
-        expected = daisy_world_copy.transform(goal_pose, base)
+        goal_pose = Pose3Dimensional.from_xyz_axis_angle(
+            z=0.2, reference_frame=finger_tip
+        )
+        expected = daisy_world_copy.transform(
+            spatial_object=goal_pose, target_frame=base
+        )
         executor = StatechartExecutor(
             context=StatechartContext(world=daisy_world_copy),
             extensions=[MotionControl()],
@@ -1178,7 +1313,8 @@ class TestCartesianTasks:
         motion_statechart.add_node(
             node=(
                 cart_goal := CartesianPose(
-                    root_link=base, tip_link=finger_tip, goal_pose=goal_pose
+                    kinematic_chain=KinematicChain(root=base, tip=finger_tip),
+                    goal_pose=goal_pose,
                 )
             )
         )
@@ -1188,9 +1324,9 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         assert np.allclose(
-            daisy_world_copy.compute_forward_kinematics(base, finger_tip),
+            daisy_world_copy.compute_forward_kinematics(root=base, tip=finger_tip),
             expected,
-            atol=cart_goal.translation_threshold,
+            atol=cart_goal.position_threshold,
         )
 
     def test_grasp_frame_orientation(self, *, _hsr_world_setup: World):
@@ -1199,20 +1335,26 @@ class TestCartesianTasks:
         """
         with _hsr_world_setup.modify_world():
             box = Body(
-                name=PrefixedName("muh"),
-                collision=ShapeCollection([Box(scale=Scale(0.1, 0.1, 0.1))]),
+                name=PrefixedName(name="muh"),
+                collision=ShapeCollection(
+                    shapes=[Box(scale=Scale(x=0.1, y=0.1, z=0.1))]
+                ),
             )
             connection = FixedConnection(
                 parent=_hsr_world_setup.root,
                 child=box,
-                parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=2, z=0.5
                 ),
             )
-            _hsr_world_setup.add_connection(connection)
+            _hsr_world_setup.add_connection(connection=connection)
 
-        hsr = _hsr_world_setup.get_semantic_annotations_by_type(HSRB)[0]
-        hand = _hsr_world_setup.get_semantic_annotations_by_type(EndEffector)[0]
+        hsr = _hsr_world_setup.get_semantic_annotations_by_type(
+            semantic_annotation_type=HSRB
+        )[0]
+        hand = _hsr_world_setup.get_semantic_annotations_by_type(
+            semantic_annotation_type=EndEffector
+        )[0]
         executor = StatechartExecutor(
             context=StatechartContext(world=_hsr_world_setup),
             extensions=[MotionControl()],
@@ -1220,20 +1362,22 @@ class TestCartesianTasks:
         motion_statechart = Statechart(context=executor.context)
         orientation_goal = hand.tool_R_grasp.inverse()
         orientation_goal.reference_frame = _hsr_world_setup.get_body_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         motion_statechart.add_node(
             node=(
                 goal := Parallel(
                     nodes=[
                         CartesianOrientation(
-                            root_link=_hsr_world_setup.root,
-                            tip_link=hand.tool_frame,
+                            kinematic_chain=KinematicChain(
+                                root=_hsr_world_setup.root, tip=hand.tool_frame
+                            ),
                             goal_orientation=orientation_goal,
                         ),
                         CartesianPosition(
-                            root_link=_hsr_world_setup.root,
-                            tip_link=hand.tool_frame,
+                            kinematic_chain=KinematicChain(
+                                root=_hsr_world_setup.root, tip=hand.tool_frame
+                            ),
                             goal_point=_hsr_world_setup.bodies[
                                 -1
                             ].global_transform.position,
@@ -1254,14 +1398,14 @@ class TestCartesianTasks:
         Test CartesianPose sequence with Bind_at_build policy.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        tip_goal1 = Pose.from_xyz_quaternion(pos_x=-2, reference_frame=tip)
-        tip_goal2 = Pose.from_xyz_quaternion(pos_x=0.2, reference_frame=tip)
+        tip_goal1 = Pose3Dimensional.from_xyz_quaternion(pos_x=-2, reference_frame=tip)
+        tip_goal2 = Pose3Dimensional.from_xyz_quaternion(pos_x=0.2, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1269,17 +1413,15 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianPose(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_pose=tip_goal1,
         )
         motion_statechart.add_node(node=cart_goal1)
 
         cart_goal2 = CartesianPose(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_pose=tip_goal2,
-            binding_policy=GoalBindingPolicy.Bind_at_build,
+            goal_binding_policy=GoalBindingPolicy.Bind_at_build,
         )
         motion_statechart.add_node(node=cart_goal2)
 
@@ -1294,10 +1436,10 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         assert np.allclose(
-            forward_kinematics, tip_goal2.to_np(), atol=cart_goal2.translation_threshold
+            forward_kinematics, tip_goal2.to_np(), atol=cart_goal2.position_threshold
         )
 
     def test_cart_goal_sequence_on_start(self, *, pr2_world_state_reset: World):
@@ -1305,14 +1447,16 @@ class TestCartesianTasks:
         Test CartesianPose sequence with Bind_on_start policy (default).
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        tip_goal1 = Pose.from_xyz_quaternion(pos_x=-0.2, reference_frame=tip)
-        tip_goal2 = Pose.from_xyz_quaternion(pos_x=0.2, reference_frame=tip)
+        tip_goal1 = Pose3Dimensional.from_xyz_quaternion(
+            pos_x=-0.2, reference_frame=tip
+        )
+        tip_goal2 = Pose3Dimensional.from_xyz_quaternion(pos_x=0.2, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1320,15 +1464,13 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianPose(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_pose=tip_goal1,
         )
         motion_statechart.add_node(node=cart_goal1)
 
         cart_goal2 = CartesianPose(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_pose=tip_goal2,
         )
         motion_statechart.add_node(node=cart_goal2)
@@ -1344,11 +1486,11 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         expected = np.eye(4)
         assert np.allclose(
-            forward_kinematics, expected, atol=cart_goal2.translation_threshold
+            forward_kinematics, expected, atol=cart_goal2.position_threshold
         )
 
     def test_CartesianOrientation(self, *, pr2_world_state_reset: World):
@@ -1356,14 +1498,14 @@ class TestCartesianTasks:
         Test basic CartesianOrientation goal.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
         tip_goal = RotationMatrix.from_axis_angle(
-            AxisAngle(Vector3.Z(), 4.0, reference_frame=tip)
+            axis_angle=AxisAngle(Vector3Dimensional.Z(), 4.0, reference_frame=tip)
         )
 
         executor = StatechartExecutor(
@@ -1372,8 +1514,7 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal = CartesianOrientation(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_orientation=tip_goal,
         )
         motion_statechart.add_node(node=cart_goal)
@@ -1385,7 +1526,7 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         assert np.allclose(
             forward_kinematics, tip_goal.to_np(), atol=cart_goal.threshold
@@ -1398,14 +1539,14 @@ class TestCartesianTasks:
         Test CartesianPosition with Bind_at_build policy.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        tip_goal1 = Point3(-0.2, 0, 0, reference_frame=tip)
-        tip_goal2 = Point3(0.2, 0, 0, reference_frame=tip)
+        tip_goal1 = Point3Dimensional(-0.2, 0, 0, reference_frame=tip)
+        tip_goal2 = Point3Dimensional(0.2, 0, 0, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1413,18 +1554,16 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=tip_goal1,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_goal1)
 
         cart_goal2 = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=tip_goal2,
-            binding_policy=GoalBindingPolicy.Bind_at_build,
+            goal_binding_policy=GoalBindingPolicy.Bind_at_build,
         )
         motion_statechart.add_node(node=cart_goal2)
 
@@ -1439,10 +1578,10 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         # goal2 was captured at build time, so should end at that absolute position
-        expected = HomogeneousTransformationMatrix.from_xyz_quaternion(
+        expected = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=0.2, reference_frame=pr2_world_state_reset.root
         ).to_np()
         assert np.allclose(
@@ -1456,14 +1595,14 @@ class TestCartesianTasks:
         Test CartesianPosition with Bind_on_start policy (default).
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        tip_goal1 = Point3(-0.2, 0, 0, reference_frame=tip)
-        tip_goal2 = Point3(0.2, 0, 0, reference_frame=tip)
+        tip_goal1 = Point3Dimensional(-0.2, 0, 0, reference_frame=tip)
+        tip_goal2 = Point3Dimensional(0.2, 0, 0, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1471,18 +1610,16 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=tip_goal1,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_goal1)
 
         cart_goal2 = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=tip_goal2,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_goal2)
 
@@ -1497,7 +1634,7 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         # Both goals captured when tasks start, so should return near origin
         expected = np.eye(4)
@@ -1508,15 +1645,19 @@ class TestCartesianTasks:
     def test_cartesian_position_with_sequence_node(
         self, *, pr2_world_state_reset: World
     ):
+        """
+        Two position goals bound when they start, run in sequence, move the base 0.2 m
+        back and then 0.2 m forward from where it is, ending where it began.
+        """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        tip_goal1 = Point3(-0.2, 0, 0, reference_frame=tip)
-        tip_goal2 = Point3(0.2, 0, 0, reference_frame=tip)
+        tip_goal1 = Point3Dimensional(-0.2, 0, 0, reference_frame=tip)
+        tip_goal2 = Point3Dimensional(0.2, 0, 0, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1524,17 +1665,15 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=tip_goal1,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
 
         cart_goal2 = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=tip_goal2,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(
             node=(seq := Sequence(nodes=[cart_goal1, cart_goal2]))
@@ -1546,7 +1685,7 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         # Both goals captured when tasks start, so should return near origin
         expected = np.eye(4)
@@ -1561,20 +1700,24 @@ class TestCartesianTasks:
         Test CartesianOrientation with Bind_at_build policy.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
         # Store initial orientation for comparison
-        initial_fk = pr2_world_state_reset.compute_forward_kinematics_np(root, tip)
+        initial_fk = pr2_world_state_reset.compute_forward_kinematics_np(
+            root=root, tip=tip
+        )
 
         tip_rot1 = RotationMatrix.from_axis_angle(
-            AxisAngle(Vector3.Z(), np.pi / 6, reference_frame=tip)
+            axis_angle=AxisAngle(Vector3Dimensional.Z(), np.pi / 6, reference_frame=tip)
         )
         tip_rot2 = RotationMatrix.from_axis_angle(
-            AxisAngle(Vector3.Z(), -np.pi / 6, reference_frame=tip)
+            axis_angle=AxisAngle(
+                Vector3Dimensional.Z(), -np.pi / 6, reference_frame=tip
+            )
         )
 
         executor = StatechartExecutor(
@@ -1583,18 +1726,16 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianOrientation(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_orientation=tip_rot1,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_goal1)
 
         cart_goal2 = CartesianOrientation(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_orientation=tip_rot2,
-            binding_policy=GoalBindingPolicy.Bind_at_build,
+            goal_binding_policy=GoalBindingPolicy.Bind_at_build,
         )
         motion_statechart.add_node(node=cart_goal2)
 
@@ -1609,7 +1750,7 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
 
         # goal2 captured at build, so ends at -pi/6 from original
@@ -1623,17 +1764,19 @@ class TestCartesianTasks:
         Test CartesianOrientation with Bind_on_start policy (default).
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
         tip_rot1 = RotationMatrix.from_axis_angle(
-            AxisAngle(Vector3.Z(), np.pi / 6, reference_frame=tip)
+            axis_angle=AxisAngle(Vector3Dimensional.Z(), np.pi / 6, reference_frame=tip)
         )
         tip_rot2 = RotationMatrix.from_axis_angle(
-            AxisAngle(Vector3.Z(), -np.pi / 6, reference_frame=tip)
+            axis_angle=AxisAngle(
+                Vector3Dimensional.Z(), -np.pi / 6, reference_frame=tip
+            )
         )
 
         executor = StatechartExecutor(
@@ -1642,18 +1785,16 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_goal1 = CartesianOrientation(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_orientation=tip_rot1,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_goal1)
 
         cart_goal2 = CartesianOrientation(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_orientation=tip_rot2,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_goal2)
 
@@ -1668,7 +1809,7 @@ class TestCartesianTasks:
         executor.tick_until_end()
 
         forward_kinematics = pr2_world_state_reset.compute_forward_kinematics_np(
-            root, tip
+            root=root, tip=tip
         )
         # Both goals captured when tasks start, so rotates +pi/6 then -pi/6 = back to origin
         expected = np.eye(4)
@@ -1681,13 +1822,13 @@ class TestCartesianTasks:
         Verifies that the tip reaches the goal and (ideally) follows a straight path.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        goal_point = Point3(0.1, 0, 0, reference_frame=tip)
+        goal_point = Point3Dimensional(0.1, 0, 0, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1695,10 +1836,9 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_straight = CartesianPositionStraight(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=goal_point,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
             threshold=0.015,
         )
         motion_statechart.add_node(node=cart_straight)
@@ -1717,13 +1857,13 @@ class TestCartesianTasks:
         Test CartesianPositionStraight basic functionality.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
 
-        goal_pose = Pose.from_xyz_rpy(0.1, 2, 0, reference_frame=tip)
+        goal_pose = Pose3Dimensional.from_xyz_rpy(x=0.1, y=2, z=0, reference_frame=tip)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1731,10 +1871,9 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         cart_straight = CartesianPoseStraight(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_pose=goal_pose,
-            binding_policy=GoalBindingPolicy.Bind_on_start,
+            goal_binding_policy=GoalBindingPolicy.Bind_on_start,
         )
         motion_statechart.add_node(node=cart_straight)
         motion_statechart.add_node(node=EndMotion.when_true(node=cart_straight))
@@ -1757,10 +1896,10 @@ class TestCartesianTasks:
         orientation task within the orientation threshold of the goal.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1768,17 +1907,18 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         goal = CartesianPoseStraight(
-            root_link=root,
-            tip_link=tip,
-            goal_pose=Pose.from_xyz_rpy(0.1, 0, 0, reference_frame=tip),
-            translation_threshold=0.03,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
+            goal_pose=Pose3Dimensional.from_xyz_rpy(
+                x=0.1, y=0, z=0, reference_frame=tip
+            ),
+            position_threshold=0.03,
             orientation_threshold=0.2,
         )
         motion_statechart.add_node(node=goal)
         executor.compile(statechart=motion_statechart)
 
         position_task, orientation_task = goal.nodes
-        assert position_task.threshold == goal.translation_threshold
+        assert position_task.threshold == goal.position_threshold
         assert orientation_task.threshold == goal.orientation_threshold
 
     def test_straight_path_while_the_orientation_changes(
@@ -1792,13 +1932,15 @@ class TestCartesianTasks:
         the straight line motion is under way.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
-        start = pr2_world_state_reset.compute_forward_kinematics_np(root, tip)[:3, 3]
-        goal_pose = Pose.from_xyz_rpy(
+        start = pr2_world_state_reset.compute_forward_kinematics_np(root=root, tip=tip)[
+            :3, 3
+        ]
+        goal_pose = Pose3Dimensional.from_xyz_rpy(
             x=start[0] + 0.3,
             y=start[1],
             z=start[2],
@@ -1812,8 +1954,7 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         goal = CartesianPoseStraight(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_pose=goal_pose,
         )
         motion_statechart.add_node(node=goal)
@@ -1871,9 +2012,13 @@ class TestCartesianTasks:
         weight times the lateral weight factor.
         """
         task = CartesianPositionStraight(
-            root_link=cylinder_bot_world.root,
-            tip_link=cylinder_bot_world.get_kinematic_structure_entity_by_name("bot"),
-            goal_point=Point3(x=1, reference_frame=cylinder_bot_world.root),
+            kinematic_chain=KinematicChain(
+                root=cylinder_bot_world.root,
+                tip=cylinder_bot_world.get_kinematic_structure_entity_by_name(
+                    name="bot"
+                ),
+            ),
+            goal_point=Point3Dimensional(x=1, reference_frame=cylinder_bot_world.root),
             weight=DefaultWeights.WEIGHT_COLLISION_AVOIDANCE,
             name="straight",
         )
@@ -1903,13 +2048,15 @@ class TestCartesianTasks:
         diagonal of the cap instead.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
-        start = pr2_world_state_reset.compute_forward_kinematics_np(root, tip)[:3, 3]
-        goal_point = Point3(
+        start = pr2_world_state_reset.compute_forward_kinematics_np(root=root, tip=tip)[
+            :3, 3
+        ]
+        goal_point = Point3Dimensional(
             start[0] + 0.25, start[1] + 0.15, start[2] + 0.1, reference_frame=root
         )
 
@@ -1919,7 +2066,7 @@ class TestCartesianTasks:
         )
         motion_statechart = Statechart(context=executor.context)
         position_goal = CartesianPosition(
-            root_link=root, tip_link=tip, goal_point=goal_point
+            kinematic_chain=KinematicChain(root=root, tip=tip), goal_point=goal_point
         )
         motion_statechart.add_node(node=position_goal)
         motion_statechart.add_node(node=EndMotion.when_true(node=position_goal))
@@ -1940,13 +2087,17 @@ class TestCartesianTasks:
         starts after that motion has moved the tip somewhere else.
         """
         tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+            name="r_gripper_tool_frame"
         )
         root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
+            name="odom_combined"
         )
-        start = pr2_world_state_reset.compute_forward_kinematics_np(root, tip)[:3, 3]
-        goal_point = Point3(start[0] + 0.2, start[1], start[2], reference_frame=root)
+        start = pr2_world_state_reset.compute_forward_kinematics_np(root=root, tip=tip)[
+            :3, 3
+        ]
+        goal_point = Point3Dimensional(
+            start[0] + 0.2, start[1], start[2], reference_frame=root
+        )
 
         executor = StatechartExecutor(
             context=StatechartContext(world=pr2_world_state_reset),
@@ -1955,13 +2106,12 @@ class TestCartesianTasks:
         motion_statechart = Statechart(context=executor.context)
         wrist_goal = JointPositionList(
             goal_state=JointState.from_str_dict(
-                {PR2Joint.RIGHT_WRIST_FLEX: -np.pi / 2},
+                mapping={PR2Joint.RIGHT_WRIST_FLEX: -np.pi / 2},
                 world=pr2_world_state_reset,
             )
         )
         straight = CartesianPositionStraight(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_point=goal_point,
         )
         motion_statechart.add_nodes(nodes=[wrist_goal, straight])
@@ -1988,18 +2138,19 @@ class TestCartesianTasks:
         world = World()
         # Define 3 identical sections of 0.3m, 0.02m radius, and 10 resolution
         sections = [SoftTrunkSection(length=0.3, radius=0.02, resolution=10)] * 3
-        trunk = SoftTrunk.build_piecewise_constant_curvature(world, sections)
+        trunk = SoftTrunk.build_piecewise_constant_curvature(
+            world=world, sections=sections
+        )
 
         # Define a reachable Cartesian target point relative to the base root
-        goal_point = Point3(0.3, 0.0, 0.6, reference_frame=world.root)
+        goal_point = Point3Dimensional(0.3, 0.0, 0.6, reference_frame=world.root)
 
         executor = StatechartExecutor(
             context=StatechartContext(world=world), extensions=[MotionControl()]
         )
         statechart = Statechart(context=executor.context)
         goal = CartesianPosition(
-            root_link=world.root,
-            tip_link=trunk.arms[0].tip,
+            kinematic_chain=KinematicChain(root=world.root, tip=trunk.arms[0].tip),
             goal_point=goal_point,
         )
         statechart.add_node(node=goal)
@@ -2010,7 +2161,7 @@ class TestCartesianTasks:
 
         # Retrieve the final tip pose
         tip_body = trunk.arms[0].tip
-        fk = world.compute_forward_kinematics_np(world.root, tip_body)
+        fk = world.compute_forward_kinematics_np(root=world.root, tip=tip_body)
 
         # Verify that the tip reached the target point within the goal threshold
         actual_position = fk[:3, 3]
@@ -2018,6 +2169,111 @@ class TestCartesianTasks:
         distance_error = np.linalg.norm(actual_position - target_position)
 
         assert distance_error <= goal.threshold
+
+
+# %% the cruise velocities of a pose goal
+
+
+def base_motion_towards_pose_goal(
+    *,
+    world: World,
+    forward_distance: float = 0.0,
+    turn_angle: float = 0.0,
+    cruise_linear_velocity: float = DefaultCruiseVelocity.TRANSLATION,
+    cruise_angular_velocity: float = DefaultCruiseVelocity.ROTATION,
+) -> TipMotion:
+    """
+    Moves the PR2's base to a :class:`CartesianPose` goal and records how it moved.
+
+    :param world: A PR2 world.
+    :param forward_distance: How far ahead of the base the goal is.
+    :param turn_angle: How far the goal is turned about the vertical axis of the base.
+    :param cruise_linear_velocity: The linear cruise velocity of the goal.
+    :param cruise_angular_velocity: The angular cruise velocity of the goal.
+    """
+    tip = world.get_kinematic_structure_entity_by_name(name="base_footprint")
+    root = world.get_kinematic_structure_entity_by_name(name="odom_combined")
+    executor = StatechartExecutor(
+        context=StatechartContext(world=world), extensions=[MotionControl()]
+    )
+    motion_statechart = Statechart(context=executor.context)
+    pose_goal = CartesianPose(
+        kinematic_chain=KinematicChain(root=root, tip=tip),
+        goal_pose=Pose3Dimensional.from_xyz_rpy(
+            x=forward_distance, yaw=turn_angle, reference_frame=tip
+        ),
+        cruise_linear_velocity=cruise_linear_velocity,
+        cruise_angular_velocity=cruise_angular_velocity,
+    )
+    motion_statechart.add_node(node=pose_goal)
+    motion_statechart.add_node(node=EndMotion.when_true(node=pose_goal))
+    executor.compile(statechart=motion_statechart)
+    return TipMotion.record_until_end(executor=executor, root_link=root, tip_link=tip)
+
+
+class TestPoseGoalCruiseVelocity:
+    """
+    A :class:`CartesianPose` moves its tip no faster than its cruise velocities.
+    """
+
+    @pytest.mark.parametrize("cruise_linear_velocity", [0.05, 0.1])
+    def test_a_pose_goal_never_moves_faster_than_its_linear_cruise_velocity(
+        self, *, pr2_world_state_reset: World, cruise_linear_velocity: float
+    ):
+        """
+        The tip never moves faster than the linear cruise velocity asked for, which is
+        below the default.
+        """
+        motion = base_motion_towards_pose_goal(
+            world=pr2_world_state_reset,
+            forward_distance=1,
+            cruise_linear_velocity=cruise_linear_velocity,
+        )
+        time_step = MotionControl().qp_controller_config.control_time_step
+
+        assert (
+            max(motion.distances_per_tick()) / time_step.total_seconds()
+            <= cruise_linear_velocity
+        )
+
+    @pytest.mark.parametrize("cruise_linear_velocity", [0.05, 0.1])
+    def test_a_far_pose_goal_moves_at_its_linear_cruise_velocity(
+        self, *, pr2_world_state_reset: World, cruise_linear_velocity: float
+    ):
+        """
+        A goal far enough away to be cruised towards reaches its linear cruise velocity
+        up to how the jerk limit shapes the plan.
+        """
+        motion = base_motion_towards_pose_goal(
+            world=pr2_world_state_reset,
+            forward_distance=1,
+            cruise_linear_velocity=cruise_linear_velocity,
+        )
+        time_step = MotionControl().qp_controller_config.control_time_step
+
+        assert max(
+            motion.distances_per_tick()
+        ) / time_step.total_seconds() == pytest.approx(cruise_linear_velocity, rel=0.1)
+
+    @pytest.mark.parametrize("cruise_angular_velocity", [0.2, 0.4])
+    def test_a_pose_goal_never_turns_faster_than_its_angular_cruise_velocity(
+        self, *, pr2_world_state_reset: World, cruise_angular_velocity: float
+    ):
+        """
+        The tip never turns faster than the angular cruise velocity asked for, which is
+        below the default.
+        """
+        motion = base_motion_towards_pose_goal(
+            world=pr2_world_state_reset,
+            turn_angle=np.pi / 2,
+            cruise_angular_velocity=cruise_angular_velocity,
+        )
+        time_step = MotionControl().qp_controller_config.control_time_step
+
+        assert (
+            max(motion.angles_per_tick()) / time_step.total_seconds()
+            <= cruise_angular_velocity
+        )
 
 
 # %% driving a differential drive
@@ -2049,7 +2305,7 @@ class PositionWhileRunning(TickingExecutorExtension):
             return
         world = executor.context.world
         self.positions.append(
-            world.compute_forward_kinematics_np(world.root, self.body)[:3, 3]
+            world.compute_forward_kinematics_np(root=world.root, tip=self.body)[:3, 3]
         )
 
 
@@ -2061,8 +2317,8 @@ class TestDiffDriveBaseGoal:
     @pytest.mark.parametrize(
         "goal_pose",
         [
-            Pose.from_xyz_rpy(x=0.489, y=-0.598, z=0.000),
-            Pose.from_xyz_quaternion(
+            Pose3Dimensional.from_xyz_rpy(x=0.489, y=-0.598, z=0.000),
+            Pose3Dimensional.from_xyz_quaternion(
                 pos_x=-0.026,
                 pos_y=0.569,
                 pos_z=0.0,
@@ -2071,24 +2327,24 @@ class TestDiffDriveBaseGoal:
                 quat_z=0.916530200374776,
                 quat_w=0.3999654882623912,
             ),
-            Pose.from_xyz_rpy(x=1, y=1, yaw=np.pi / 4),
-            Pose.from_xyz_rpy(x=2, y=0, yaw=-np.pi / 4),
-            Pose.from_xyz_rpy(yaw=-np.pi / 4),
-            Pose.from_xyz_rpy(x=-1, y=-1, yaw=np.pi / 4),
-            Pose.from_xyz_rpy(x=-2, y=-1, yaw=-np.pi / 4),
-            Pose.from_xyz_rpy(x=0.01, y=0.5, yaw=np.pi / 8),
-            Pose.from_xyz_rpy(x=-0.01, y=-0.5, yaw=np.pi / 5),
-            Pose.from_xyz_rpy(x=1.1, y=2.0, yaw=-np.pi),
-            Pose.from_xyz_rpy(y=1),
+            Pose3Dimensional.from_xyz_rpy(x=1, y=1, yaw=np.pi / 4),
+            Pose3Dimensional.from_xyz_rpy(x=2, y=0, yaw=-np.pi / 4),
+            Pose3Dimensional.from_xyz_rpy(yaw=-np.pi / 4),
+            Pose3Dimensional.from_xyz_rpy(x=-1, y=-1, yaw=np.pi / 4),
+            Pose3Dimensional.from_xyz_rpy(x=-2, y=-1, yaw=-np.pi / 4),
+            Pose3Dimensional.from_xyz_rpy(x=0.01, y=0.5, yaw=np.pi / 8),
+            Pose3Dimensional.from_xyz_rpy(x=-0.01, y=-0.5, yaw=np.pi / 5),
+            Pose3Dimensional.from_xyz_rpy(x=1.1, y=2.0, yaw=-np.pi),
+            Pose3Dimensional.from_xyz_rpy(y=1),
         ],
     )
     def test_drive(
         self,
         *,
         cylinder_bot_diff_world,
-        goal_pose: Pose,
+        goal_pose: Pose3Dimensional,
     ):
-        bot = cylinder_bot_diff_world.get_body_by_name("bot")
+        bot = cylinder_bot_diff_world.get_body_by_name(name="bot")
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_diff_world),
             extensions=[MotionControl()],
@@ -2099,7 +2355,7 @@ class TestDiffDriveBaseGoal:
             node=(
                 goal := DifferentialDriveBaseGoal(
                     mobile_base=cylinder_bot_diff_world.get_semantic_annotations_by_type(
-                        MobileBase
+                        semantic_annotation_type=MobileBase
                     )[0],
                     goal_pose=goal_pose,
                 )
@@ -2112,7 +2368,7 @@ class TestDiffDriveBaseGoal:
 
         assert np.allclose(
             cylinder_bot_diff_world.compute_forward_kinematics(
-                cylinder_bot_diff_world.root, bot
+                root=cylinder_bot_diff_world.root, tip=bot
             ),
             goal_pose,
             atol=1e-2,
@@ -2126,7 +2382,7 @@ class TestDiffDriveBaseGoal:
         so it must reach the position and the orientation tasks of every step --
         otherwise a caller raising ``threshold`` relaxes only some of the tolerances.
         """
-        goal_pose = Pose.from_xyz_rpy(
+        goal_pose = Pose3Dimensional.from_xyz_rpy(
             x=1, y=1, yaw=np.pi / 4, reference_frame=cylinder_bot_diff_world.root
         )
         executor = StatechartExecutor(
@@ -2138,7 +2394,7 @@ class TestDiffDriveBaseGoal:
             node=(
                 goal := DifferentialDriveBaseGoal(
                     mobile_base=cylinder_bot_diff_world.get_semantic_annotations_by_type(
-                        MobileBase
+                        semantic_annotation_type=MobileBase
                     )[0],
                     goal_pose=goal_pose,
                     threshold=0.3,
@@ -2165,10 +2421,10 @@ class TestDiffDriveBaseGoal:
         taken at expansion time asks a differential drive to translate sideways, which
         it cannot do.
         """
-        first_goal_pose = Pose.from_xyz_rpy(
+        first_goal_pose = Pose3Dimensional.from_xyz_rpy(
             x=1, y=0, reference_frame=cylinder_bot_diff_world.root
         )
-        second_goal_pose = Pose.from_xyz_rpy(
+        second_goal_pose = Pose3Dimensional.from_xyz_rpy(
             x=1, y=1, reference_frame=cylinder_bot_diff_world.root
         )
         executor = StatechartExecutor(
@@ -2180,7 +2436,7 @@ class TestDiffDriveBaseGoal:
             node=(
                 first_leg := DifferentialDriveBaseGoal(
                     mobile_base=cylinder_bot_diff_world.get_semantic_annotations_by_type(
-                        MobileBase
+                        semantic_annotation_type=MobileBase
                     )[0],
                     goal_pose=first_goal_pose,
                 )
@@ -2190,7 +2446,7 @@ class TestDiffDriveBaseGoal:
             node=(
                 second_leg := DifferentialDriveBaseGoal(
                     mobile_base=cylinder_bot_diff_world.get_semantic_annotations_by_type(
-                        MobileBase
+                        semantic_annotation_type=MobileBase
                     )[0],
                     goal_pose=second_goal_pose,
                 )
@@ -2204,29 +2460,29 @@ class TestDiffDriveBaseGoal:
 
         assert np.allclose(
             cylinder_bot_diff_world.compute_forward_kinematics(
-                cylinder_bot_diff_world.root,
-                cylinder_bot_diff_world.get_body_by_name("bot"),
+                root=cylinder_bot_diff_world.root,
+                tip=cylinder_bot_diff_world.get_body_by_name(name="bot"),
             ),
             second_goal_pose,
             atol=1e-2,
         )
 
     @pytest.mark.parametrize(
-        "binding_policy, expected_x",
+        "goal_binding_policy, expected_x",
         [
             (GoalBindingPolicy.Bind_on_start, 1.5),
             (GoalBindingPolicy.Bind_at_build, 0.5),
         ],
     )
     def test_a_goal_relative_to_a_moving_frame_is_bound_by_its_policy(
-        self, *, cylinder_bot_diff_world, binding_policy, expected_x
+        self, *, cylinder_bot_diff_world, goal_binding_policy, expected_x
     ) -> None:
         """
         The second leg is given relative to the base, which the first leg moves before
         the second starts, so where the second leg ends depends on when its goal frame
         is bound.
         """
-        bot = cylinder_bot_diff_world.get_body_by_name("bot")
+        bot = cylinder_bot_diff_world.get_body_by_name(name="bot")
         executor = StatechartExecutor(
             context=StatechartContext(world=cylinder_bot_diff_world),
             extensions=[MotionControl()],
@@ -2236,9 +2492,9 @@ class TestDiffDriveBaseGoal:
             node=(
                 first_leg := DifferentialDriveBaseGoal(
                     mobile_base=cylinder_bot_diff_world.get_semantic_annotations_by_type(
-                        MobileBase
+                        semantic_annotation_type=MobileBase
                     )[0],
-                    goal_pose=Pose.from_xyz_rpy(
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(
                         x=1, reference_frame=cylinder_bot_diff_world.root
                     ),
                 )
@@ -2248,10 +2504,10 @@ class TestDiffDriveBaseGoal:
             node=(
                 second_leg := DifferentialDriveBaseGoal(
                     mobile_base=cylinder_bot_diff_world.get_semantic_annotations_by_type(
-                        MobileBase
+                        semantic_annotation_type=MobileBase
                     )[0],
-                    goal_pose=Pose.from_xyz_rpy(x=0.5, reference_frame=bot),
-                    binding_policy=binding_policy,
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(x=0.5, reference_frame=bot),
+                    goal_binding_policy=goal_binding_policy,
                 )
             )
         )
@@ -2263,9 +2519,9 @@ class TestDiffDriveBaseGoal:
 
         assert np.allclose(
             cylinder_bot_diff_world.compute_forward_kinematics_np(
-                cylinder_bot_diff_world.root, bot
+                root=cylinder_bot_diff_world.root, tip=bot
             ),
-            Pose.from_xyz_rpy(x=expected_x).to_np(),
+            Pose3Dimensional.from_xyz_rpy(x=expected_x).to_np(),
             atol=1e-2,
         )
 
@@ -2278,20 +2534,24 @@ class TestDiffDriveBaseGoal:
         relative to the drive's parent as it is then, and leaves the lift where it is.
         """
         world = cylinder_bot_diff_world
-        base = world.get_connections_by_type(DifferentialDrive)[0].child
-        lift = Body(name=PrefixedName("lift"))
+        base = world.get_connections_by_type(connection_type=DifferentialDrive)[0].child
+        lift = Body(name=PrefixedName(name="lift"))
         with world.modify_world():
-            lift_connection = PrismaticConnection.create_with_dofs(
+            lift_connection = ScrewAxisConnection.create_with_dofs(
+                screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+                    axis=Vector3Dimensional.Z()
+                ),
                 world=world,
                 parent=world.root,
                 child=lift,
-                axis=Vector3.Z(),
                 dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
                     maximum_speed=1
                 ),
             )
-            world.add_connection(lift_connection)
-            world.set_dofs_has_hardware_interface(lift_connection.active_dofs, True)
+            world.add_connection(connection=lift_connection)
+            world.set_dofs_has_hardware_interface(
+                dofs=lift_connection.active_dofs, value=True
+            )
         lift_height = 1.0
         executor = StatechartExecutor(
             context=StatechartContext(world=world), extensions=[MotionControl()]
@@ -2304,14 +2564,16 @@ class TestDiffDriveBaseGoal:
                         MoveBranch(branch_root=base, new_parent=lift),
                         raising := JointPositionList(
                             goal_state=JointState.from_mapping(
-                                {lift_connection: lift_height}
+                                mapping={lift_connection: lift_height}
                             )
                         ),
                         DifferentialDriveBaseGoal(
                             mobile_base=world.get_semantic_annotations_by_type(
-                                MobileBase
+                                semantic_annotation_type=MobileBase
                             )[0],
-                            goal_pose=Pose.from_xyz_rpy(x=1, reference_frame=lift),
+                            goal_pose=Pose3Dimensional.from_xyz_rpy(
+                                x=1, reference_frame=lift
+                            ),
                         ),
                     ]
                 )
@@ -2326,8 +2588,8 @@ class TestDiffDriveBaseGoal:
             lift_height, abs=raising.threshold
         )
         assert np.allclose(
-            world.compute_forward_kinematics_np(lift, base),
-            Pose.from_xyz_rpy(x=1).to_np(),
+            world.compute_forward_kinematics_np(root=lift, tip=base),
+            Pose3Dimensional.from_xyz_rpy(x=1).to_np(),
             atol=1e-2,
         )
 
@@ -2340,10 +2602,12 @@ class TestDiffDriveBaseGoal:
         with the base.
         """
         world = cylinder_bot_diff_world
-        base = world.get_connections_by_type(DifferentialDrive)[0].child
-        platform = Body(name=PrefixedName("platform"))
+        base = world.get_connections_by_type(connection_type=DifferentialDrive)[0].child
+        platform = Body(name=PrefixedName(name="platform"))
         with world.modify_world():
-            world.add_connection(FixedConnection(parent=world.root, child=platform))
+            world.add_connection(
+                connection=FixedConnection(parent=world.root, child=platform)
+            )
         executor = StatechartExecutor(
             context=StatechartContext(world=world), extensions=[MotionControl()]
         )
@@ -2351,17 +2615,18 @@ class TestDiffDriveBaseGoal:
         motion_statechart.add_node(
             node=(
                 drive := DifferentialDriveBaseGoal(
-                    mobile_base=world.get_semantic_annotations_by_type(MobileBase)[0],
-                    goal_pose=Pose.from_xyz_rpy(x=1, reference_frame=base),
+                    mobile_base=world.get_semantic_annotations_by_type(
+                        semantic_annotation_type=MobileBase
+                    )[0],
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(x=1, reference_frame=base),
                 )
             )
         )
         motion_statechart.add_node(
             node=(
                 halfway := PositionReached(
-                    root_link=world.root,
-                    tip_link=base,
-                    goal_point=Point3(x=0.5, reference_frame=world.root),
+                    kinematic_chain=KinematicChain(root=world.root, tip=base),
+                    goal_point=Point3Dimensional(x=0.5, reference_frame=world.root),
                     threshold=0.1,
                 )
             )
@@ -2377,8 +2642,8 @@ class TestDiffDriveBaseGoal:
 
         assert base.parent_kinematic_structure_entity is platform
         assert np.allclose(
-            world.compute_forward_kinematics_np(world.root, base),
-            Pose.from_xyz_rpy(x=1).to_np(),
+            world.compute_forward_kinematics_np(root=world.root, tip=base),
+            Pose3Dimensional.from_xyz_rpy(x=1).to_np(),
             atol=2 * drive.threshold,
         )
 
@@ -2390,8 +2655,8 @@ class TestDiffDriveBaseGoal:
         driving in an arc; the first step must only turn it.
         """
         world = cylinder_bot_diff_world
-        base = world.get_connections_by_type(DifferentialDrive)[0].child
-        start = world.compute_forward_kinematics_np(world.root, base)[:3, 3]
+        base = world.get_connections_by_type(connection_type=DifferentialDrive)[0].child
+        start = world.compute_forward_kinematics_np(root=world.root, tip=base)[:3, 3]
         recording = PositionWhileRunning(body=base)
         executor = StatechartExecutor(
             context=StatechartContext(world=world),
@@ -2401,8 +2666,12 @@ class TestDiffDriveBaseGoal:
         motion_statechart.add_node(
             node=(
                 drive := DifferentialDriveBaseGoal(
-                    mobile_base=world.get_semantic_annotations_by_type(MobileBase)[0],
-                    goal_pose=Pose.from_xyz_rpy(y=1, reference_frame=world.root),
+                    mobile_base=world.get_semantic_annotations_by_type(
+                        semantic_annotation_type=MobileBase
+                    )[0],
+                    goal_pose=Pose3Dimensional.from_xyz_rpy(
+                        y=1, reference_frame=world.root
+                    ),
                 )
             )
         )
@@ -2418,221 +2687,6 @@ class TestDiffDriveBaseGoal:
         )
 
 
-class TestVelocityTasks:
-    """
-    Limiting the Cartesian velocities of a link.
-    """
-
-    def _build_statechart(
-        self, *, executor: StatechartExecutor, goal_node, limit_node
-    ) -> Statechart:
-        """
-        Build a small MSC: goal_node -> limit_node -> EndMotion(when_true=goal_node)
-        Returns the Statechart but does not compile or run it.
-        """
-        motion_statechart = Statechart(context=executor.context)
-        motion_statechart.add_node(node=goal_node)
-        motion_statechart.add_node(node=limit_node)
-        motion_statechart.add_node(node=EndMotion.when_true(node=goal_node))
-        return motion_statechart
-
-    def _compile_statechart_and_run_until_end(
-        self, *, world: World, goal_node, limit_node
-    ):
-        """
-        Build the MSC (no extra nodes), compile into a StatechartExecutor, run until end
-        and return (control_cycles, executor)
-        """
-        executor = StatechartExecutor(
-            context=StatechartContext(world=world), extensions=[MotionControl()]
-        )
-        motion_statechart = self._build_statechart(
-            executor=executor, goal_node=goal_node, limit_node=limit_node
-        )
-        executor.compile(statechart=motion_statechart)
-        executor.tick_until_end()
-        return executor.tick_count, executor
-
-    @pytest.mark.parametrize(
-        "goal_type, limit_cls",
-        [
-            ("position", CartesianVelocityLimit),
-            ("position", CartesianPositionVelocityLimit),
-            ("rotation", CartesianVelocityLimit),
-            ("rotation", CartesianRotationVelocityLimit),
-        ],
-        ids=["pos/generic", "pos/position-only", "rot/generic", "rot/rotation-only"],
-    )
-    def test_observation_variable(
-        self, *, pr2_world_state_reset: World, goal_type: str, limit_cls: type
-    ):
-        """
-        Tests that velocity limit's observation variable can trigger a CancelStatechart
-        when the optimizer chooses to violate the limit.
-        """
-        tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
-        )
-        root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
-        )
-
-        if goal_type == "position":
-            goal = CartesianPosition(
-                root_link=root,
-                tip_link=tip,
-                goal_point=Point3(1, 0, 0, reference_frame=tip),
-                weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
-            )
-        else:
-            goal = CartesianOrientation(
-                root_link=root,
-                tip_link=tip,
-                goal_orientation=RotationMatrix.from_rpy(
-                    yaw=np.pi / 2, reference_frame=tip
-                ),
-                weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
-            )
-
-        low_weight_limit = limit_cls(
-            root_link=root,
-            tip_link=tip,
-            weight=DefaultWeights.WEIGHT_BELOW_COLLISION_AVOIDANCE,
-        )
-        executor = StatechartExecutor(
-            context=StatechartContext(world=pr2_world_state_reset),
-            extensions=[MotionControl()],
-        )
-        motion_statechart = self._build_statechart(
-            executor=executor, goal_node=goal, limit_node=low_weight_limit
-        )
-        cancel_motion = CancelStatechart(exception=Exception("test"))
-        cancel_motion.start_condition = low_weight_limit.observes_false
-        motion_statechart.add_node(node=cancel_motion)
-
-        executor.compile(statechart=motion_statechart)
-
-        with pytest.raises(Exception):
-            executor.tick_until_end()
-
-    @pytest.mark.parametrize(
-        "limit_cls",
-        [CartesianVelocityLimit, CartesianPositionVelocityLimit],
-        ids=["generic_linear", "position_only_linear"],
-    )
-    def test_cartesian_position_velocity_limit(
-        self, *, pr2_world_state_reset: World, limit_cls: type
-    ):
-        """
-        Position velocity limit: check slower limit increases cycles.
-        """
-        tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
-        )
-        root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
-        )
-
-        point = Point3(1, 0, 0, reference_frame=tip)
-        position_goal = CartesianPosition(
-            root_link=root, tip_link=tip, goal_point=point
-        )
-
-        usual_limit = limit_cls(root_link=root, tip_link=tip, max_linear_velocity=0.1)
-        half_velocity_limit = limit_cls(
-            root_link=root,
-            tip_link=tip,
-            max_linear_velocity=(usual_limit.max_linear_velocity / 2.1),
-        )
-
-        loose_cycles, _ = self._compile_statechart_and_run_until_end(
-            world=pr2_world_state_reset, goal_node=position_goal, limit_node=usual_limit
-        )
-        tight_cycles, _ = self._compile_statechart_and_run_until_end(
-            world=pr2_world_state_reset,
-            goal_node=position_goal,
-            limit_node=half_velocity_limit,
-        )
-
-        assert tight_cycles >= 2 * loose_cycles, (
-            f"tight ({tight_cycles}) should take >= loose ({2 * loose_cycles}) control cycles"
-        )
-
-    @pytest.mark.parametrize(
-        "limit_cls",
-        [CartesianVelocityLimit, CartesianRotationVelocityLimit],
-        ids=["generic_angular", "rotation_only_angular"],
-    )
-    def test_cartesian_rotation_velocity_limit(
-        self, *, pr2_world_state_reset: World, limit_cls: type
-    ):
-        """
-        Rotation velocity limit: check slower limit increases cycles.
-        """
-        tip = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "base_footprint"
-        )
-        root = pr2_world_state_reset.get_kinematic_structure_entity_by_name(
-            "odom_combined"
-        )
-
-        rotation = RotationMatrix.from_rpy(yaw=np.pi / 2, reference_frame=tip)
-        orientation = CartesianOrientation(
-            root_link=root, tip_link=tip, goal_orientation=rotation
-        )
-
-        usual_limit = limit_cls(root_link=root, tip_link=tip, max_angular_velocity=0.3)
-        half_velocity_limit = limit_cls(
-            root_link=root,
-            tip_link=tip,
-            max_angular_velocity=(usual_limit.max_angular_velocity / 2.1),
-        )
-
-        loose_cycles, _ = self._compile_statechart_and_run_until_end(
-            world=pr2_world_state_reset, goal_node=orientation, limit_node=usual_limit
-        )
-        tight_cycles, _ = self._compile_statechart_and_run_until_end(
-            world=pr2_world_state_reset,
-            goal_node=orientation,
-            limit_node=half_velocity_limit,
-        )
-
-        assert tight_cycles >= 2 * loose_cycles, (
-            f"tight ({tight_cycles}) should take >= loose ({2 * loose_cycles}) control cycles"
-        )
-
-    @pytest.mark.parametrize(
-        "limit_type", ["position", "rotation"], ids=["position", "rotation"]
-    )
-    def test_a_velocity_limit_measures_its_violation_in_a_velocity_scale(
-        self, *, pr2_world_state_reset: World, limit_type: str
-    ):
-        world = pr2_world_state_reset
-        tip = world.get_kinematic_structure_entity_by_name("base_footprint")
-        root = world.get_kinematic_structure_entity_by_name("odom_combined")
-        if limit_type == "position":
-            limit = CartesianPositionVelocityLimit(
-                root_link=root, tip_link=tip, max_linear_velocity=0.05
-            )
-            velocity_scale = VelocityScale.TRANSLATION
-        else:
-            limit = CartesianRotationVelocityLimit(
-                root_link=root, tip_link=tip, max_angular_velocity=0.1
-            )
-            velocity_scale = VelocityScale.ROTATION
-        executor = StatechartExecutor(
-            context=StatechartContext(world=world), extensions=[MotionControl()]
-        )
-        motion_statechart = Statechart(context=executor.context)
-        motion_statechart.add_node(node=limit)
-        executor.compile(statechart=motion_statechart)
-
-        assert [
-            constraint.velocity_scale
-            for constraint in limit.constraint_collection.inequality_constraints
-        ] == [velocity_scale]
-
-
 class TestDebugExpressions:
     """
     Cartesian tasks register a goal and a current debug expression, named with the task
@@ -2640,12 +2694,15 @@ class TestDebugExpressions:
     """
 
     def test_cartesian_position(self, *, cylinder_bot_world: World):
+        """
+        A position task draws its goal and its current position as points in the goal
+        and the current colour.
+        """
         root = cylinder_bot_world.root
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         task = CartesianPosition(
-            root_link=root,
-            tip_link=tip,
-            goal_point=Point3(x=1, reference_frame=root),
+            kinematic_chain=KinematicChain(root=root, tip=tip),
+            goal_point=Point3Dimensional(x=1, reference_frame=root),
             name="cart_pos",
         )
 
@@ -2656,18 +2713,21 @@ class TestDebugExpressions:
         current = debug_expression_by_name(
             artifacts.debug_expressions, "cart_pos/current"
         )
-        assert isinstance(goal.expression, Point3)
-        assert isinstance(current.expression, Point3)
+        assert isinstance(goal.expression, Point3Dimensional)
+        assert isinstance(current.expression, Point3Dimensional)
         assert goal.color == GOAL_COLOR
         assert current.color == CURRENT_COLOR
 
     def test_cartesian_position_straight(self, *, cylinder_bot_world: World):
+        """
+        A straight-line position task draws its goal and its current position as points
+        in the goal and the current colour.
+        """
         root = cylinder_bot_world.root
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         task = CartesianPositionStraight(
-            root_link=root,
-            tip_link=tip,
-            goal_point=Point3(x=1, reference_frame=root),
+            kinematic_chain=KinematicChain(root=root, tip=tip),
+            goal_point=Point3Dimensional(x=1, reference_frame=root),
             name="straight",
         )
 
@@ -2678,17 +2738,20 @@ class TestDebugExpressions:
         current = debug_expression_by_name(
             artifacts.debug_expressions, "straight/current"
         )
-        assert isinstance(goal.expression, Point3)
-        assert isinstance(current.expression, Point3)
+        assert isinstance(goal.expression, Point3Dimensional)
+        assert isinstance(current.expression, Point3Dimensional)
         assert goal.color == GOAL_COLOR
         assert current.color == CURRENT_COLOR
 
     def test_cartesian_orientation(self, *, cylinder_bot_world: World):
+        """
+        An orientation task draws its goal and its current orientation as frames in the
+        goal and the current colour.
+        """
         root = cylinder_bot_world.root
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         task = CartesianOrientation(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_orientation=RotationMatrix.from_rpy(
                 yaw=np.pi / 2, reference_frame=root
             ),
@@ -2702,20 +2765,25 @@ class TestDebugExpressions:
         current = debug_expression_by_name(
             artifacts.debug_expressions, "orient/current"
         )
-        assert isinstance(goal.expression, HomogeneousTransformationMatrix)
-        assert isinstance(current.expression, HomogeneousTransformationMatrix)
+        assert isinstance(goal.expression, HomogeneousTransformationMatrix3Dimensional)
+        assert isinstance(
+            current.expression, HomogeneousTransformationMatrix3Dimensional
+        )
         assert goal.color == GOAL_COLOR
         assert current.color == CURRENT_COLOR
 
     def test_cartesian_position_trajectory(self, *, cylinder_bot_world: World):
+        """
+        A trajectory task draws the point it currently heads for and its current
+        position as points in the goal and the current colour.
+        """
         root = cylinder_bot_world.root
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         task = CartesianPositionTrajectory(
-            root_link=root,
-            tip_link=tip,
+            kinematic_chain=KinematicChain(root=root, tip=tip),
             goal_points=[
-                Point3(x=0, reference_frame=root),
-                Point3(x=1, reference_frame=root),
+                Point3Dimensional(x=0, reference_frame=root),
+                Point3Dimensional(x=1, reference_frame=root),
             ],
             name="traj",
         )
@@ -2725,8 +2793,8 @@ class TestDebugExpressions:
 
         goal = debug_expression_by_name(artifacts.debug_expressions, "traj/goal")
         current = debug_expression_by_name(artifacts.debug_expressions, "traj/current")
-        assert isinstance(goal.expression, Point3)
-        assert isinstance(current.expression, Point3)
+        assert isinstance(goal.expression, Point3Dimensional)
+        assert isinstance(current.expression, Point3Dimensional)
         assert goal.color == GOAL_COLOR
         assert current.color == CURRENT_COLOR
 
@@ -2737,11 +2805,10 @@ class TestDebugExpressions:
         name.
         """
         root = cylinder_bot_world.root
-        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name("bot")
+        tip = cylinder_bot_world.get_kinematic_structure_entity_by_name(name="bot")
         task = CartesianPose(
-            root_link=root,
-            tip_link=tip,
-            goal_pose=Pose.from_xyz_rpy(x=1, reference_frame=root),
+            kinematic_chain=KinematicChain(root=root, tip=tip),
+            goal_pose=Pose3Dimensional.from_xyz_rpy(x=1, reference_frame=root),
             name="pose",
         )
         executor = StatechartExecutor(
@@ -2778,8 +2845,8 @@ class TestDistanceAlongAxis:
     def test_points_on_two_links_end_the_distance_apart_along_the_axis(
         self, *, prismatic_bot2: World
     ) -> None:
-        reference = prismatic_bot2.get_body_by_name("robot")
-        tip = prismatic_bot2.get_body_by_name("robot2")
+        reference = prismatic_bot2.get_body_by_name(name="robot")
+        tip = prismatic_bot2.get_body_by_name(name="robot2")
         executor = StatechartExecutor(
             context=StatechartContext(world=prismatic_bot2),
             extensions=[MotionControl()],
@@ -2789,9 +2856,9 @@ class TestDistanceAlongAxis:
             node=(
                 goal := DistanceAlongAxis(
                     root_link=prismatic_bot2.root,
-                    reference_point=Point3(reference_frame=reference),
-                    tip_point=Point3(z=0.1, reference_frame=tip),
-                    axis=Vector3.Z(reference_frame=prismatic_bot2.root),
+                    reference_point=Point3Dimensional(reference_frame=reference),
+                    tip_point=Point3Dimensional(z=0.1, reference_frame=tip),
+                    axis=Vector3Dimensional.Z(reference_frame=prismatic_bot2.root),
                     distance=0.3,
                     threshold=0.001,
                 )
@@ -2811,3 +2878,42 @@ class TestDistanceAlongAxis:
         assert root_P_tip[2] - root_P_reference[2] == pytest.approx(
             goal.distance, abs=goal.threshold
         )
+
+
+# %% a cartesian position built from its parameters
+
+
+def test_the_goal_reference_frame_is_the_frame_of_the_goal():
+    """
+    A task's goal reference frame is the frame its goal is expressed in, not the root of
+    its chain.
+    """
+    goal_frame = Body(name=PrefixedName(name="goal_frame"))
+    task = CartesianPosition(
+        kinematic_chain=KinematicChain(
+            root=Body(name=PrefixedName(name="root")),
+            tip=Body(name=PrefixedName(name="tip")),
+        ),
+        goal_point=Point3Dimensional(reference_frame=goal_frame),
+    )
+    assert task.goal_reference_frame is goal_frame
+
+
+def test_nodes_with_equal_parameters_are_told_apart_by_identity():
+    """
+    Two nodes built from equal parameters are still two nodes, in comparisons and in
+    sets.
+    """
+    root, tip = (
+        Body(name=PrefixedName(name="root")),
+        Body(name=PrefixedName(name="tip")),
+    )
+    goal = Point3Dimensional(reference_frame=root)
+    first = CartesianPosition(
+        kinematic_chain=KinematicChain(root=root, tip=tip), goal_point=goal
+    )
+    second = CartesianPosition(
+        kinematic_chain=KinematicChain(root=root, tip=tip), goal_point=goal
+    )
+    assert first != second
+    assert len({first, second}) == 2

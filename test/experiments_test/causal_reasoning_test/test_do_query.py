@@ -7,7 +7,6 @@ module keeps running in CI without network access.
 
 from __future__ import annotations
 
-import experiments.orm.ormatic_interface  # type: ignore  # noqa: F401
 import numpy as np
 import pytest
 from krrood.entity_query_language.factories import variable
@@ -149,7 +148,7 @@ def branching_atoms_answer(molecules: list[MutagenesisMolecule]) -> DoQueryAnswe
     """
     return MutagenesisDoQuery(
         question=CountCausesMutagenicity(count=MoleculeCount.BRANCHING_ATOMS)
-    ).run(molecules)
+    ).run(training_molecules=molecules)
 
 
 def test_the_answer_reports_the_question_it_was_asked(
@@ -227,7 +226,7 @@ def test_adjusting_for_nothing_leaves_the_conditioned_answer_alone(
         question=CountCausesMutagenicity(
             count=MoleculeCount.BRANCHING_ATOMS, adjusted_for=()
         )
-    ).run(molecules)
+    ).run(training_molecules=molecules)
 
     assert answer.largest_shift_from_adjusting == pytest.approx(0.0)
 
@@ -248,7 +247,7 @@ def test_every_question_of_the_catalogue_is_answered(
     population: a cause or a confounder the fitted circuit names differently would fail
     here rather than in a run.
     """
-    answer = MutagenesisDoQuery(question=question).run(molecules)
+    answer = MutagenesisDoQuery(question=question).run(training_molecules=molecules)
 
     assert answer.regions
     assert sum(region.probability for region in answer.regions) == pytest.approx(1.0)

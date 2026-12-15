@@ -17,7 +17,6 @@ from dataclasses import is_dataclass, dataclass
 import plotly.graph_objects as go
 import tqdm
 
-import coraplex.orm.ormatic_interface  # type: ignore
 from cramph.composites import StatementNode
 import semantic_digital_twin  # type: ignore
 from experiments.experiment_definitions import (
@@ -50,6 +49,8 @@ def build_cram_class_sets() -> tuple[set[type], list[type], dict]:
     :return: Tuple of (classes, alternative_mappings, type_mappings) ready to pass to
         :func:`run_scalability_experiment`.
     """
+    import coraplex.orm.ormatic_interface
+
     interface_info = get_classes_of_ormatic_interface(coraplex.orm.ormatic_interface)
     classes = set(interface_info.classes)
     alternative_mappings = interface_info.alternative_mappings
@@ -72,7 +73,7 @@ def build_cram_class_sets() -> tuple[set[type], list[type], dict]:
     return classes, alternative_mappings, type_mappings
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ORMaticScalabilityExperimentResult(ExperimentResult):
     """
     Raw measurements from a single ORMatic generation run.
@@ -117,7 +118,7 @@ class ORMaticScalabilityExperimentResult(ExperimentResult):
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ORMaticScalabilityAggregateResult(ExperimentResult):
     """
     Aggregated statistics over multiple ORMatic generation runs at a fixed drop
@@ -304,25 +305,25 @@ def run_scalability_experiment(
     return ORMaticScalabilityAggregateResult(
         class_drop_probability=class_drop_probability,
         number_of_classes=MeanAndStandardDeviation.from_measurements(
-            [r.number_of_classes for r in results]
+            measurements=[r.number_of_classes for r in results]
         ),
         number_of_associations=MeanAndStandardDeviation.from_measurements(
-            [r.number_of_associations for r in results]
+            measurements=[r.number_of_associations for r in results]
         ),
         number_of_inheritances=MeanAndStandardDeviation.from_measurements(
-            [r.number_of_inheritances for r in results]
+            measurements=[r.number_of_inheritances for r in results]
         ),
         total_duration=MeanAndStandardDeviation.from_measurements(
-            [r.total_duration for r in results]
+            measurements=[r.total_duration for r in results]
         ),
         class_diagram_creation_duration=MeanAndStandardDeviation.from_measurements(
-            [r.class_diagram_creation_duration for r in results]
+            measurements=[r.class_diagram_creation_duration for r in results]
         ),
         ormatic_reasoning_duration=MeanAndStandardDeviation.from_measurements(
-            [r.ormatic_reasoning_duration for r in results]
+            measurements=[r.ormatic_reasoning_duration for r in results]
         ),
         writing_to_file_duration=MeanAndStandardDeviation.from_measurements(
-            [r.writing_to_file_duration for r in results]
+            measurements=[r.writing_to_file_duration for r in results]
         ),
     )
 
@@ -380,7 +381,11 @@ def plot_scalability(table: ExperimentsTable) -> go.Figure:
     return fig
 
 
-def main():
+def main() -> None:
+    """
+    Run the scalability experiment for a falling share of dropped classes and print its
+    table.
+    """
     classes, alternative_mappings, type_mappings = build_cram_class_sets()
     required_classes = [StatementNode, Action]
     results = []
@@ -409,8 +414,8 @@ def main():
             )
         )
 
-    table = ExperimentsTable(results)
-    print(TypstRenderer(table).render_table())
+    table = ExperimentsTable(experiments=results)
+    print(TypstRenderer(experiments_table=table).render_table())
     plot_scalability(table).show()
 
 

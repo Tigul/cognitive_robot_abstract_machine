@@ -19,27 +19,26 @@ from krrood.parametrization.causal_search import ScoredIntervention
 from krrood.entity_query_language.query.match import Match
 from krrood.parametrization.model_registries import RelationalCircuitRegistry
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.learning_method import LayeredLearning
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.learning_method import LayeredLearning
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit,
 )
-from probabilistic_model.probabilistic_circuit.relational.exchangeable_grounding import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.exchangeable_grounding import (
     ExchangeablePartGrounder,
 )
-from probabilistic_model.probabilistic_circuit.relational.part_learning_methods import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.part_learning_methods import (
     PartLearningMethods,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit,
 )
-from probabilistic_model.probabilistic_circuit.tensorized.layered_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.tensorized.layered_probabilistic_circuit import (
     LayeredProbabilisticCircuit,
 )
-from ...dataset import ormatic_interface  # noqa: F401, registers the DAOs
 from ...dataset.example_classes import (
     KRROODOrientation,
     KRROODPosition,
@@ -59,7 +58,9 @@ def units_model() -> RelationalProbabilisticCircuit:
     """
     The relational circuit fitted as graphs of units.
     """
-    return RelationalProbabilisticCircuit(SceneRoom).fit(_correlated_rooms())
+    return RelationalProbabilisticCircuit(class_probabilistic_circuit=SceneRoom).fit(
+        instances=_correlated_rooms()
+    )
 
 
 @pytest.fixture
@@ -68,12 +69,12 @@ def layers_model() -> RelationalProbabilisticCircuit:
     The same relational circuit, fitted as layered circuits throughout.
     """
     return RelationalProbabilisticCircuit(
-        SceneRoom,
-        learning_method=LayeredLearning(JointProbabilityTree()),
+        class_probabilistic_circuit=SceneRoom,
+        learning_method=LayeredLearning(method=JointProbabilityTree()),
         part_learning_methods=PartLearningMethods(
-            LayeredLearning(JointProbabilityTree())
+            default=LayeredLearning(method=JointProbabilityTree())
         ),
-    ).fit(_correlated_rooms())
+    ).fit(instances=_correlated_rooms())
 
 
 def cause_query() -> Match[SceneRoom]:
@@ -153,7 +154,7 @@ def rankings_with_the_same_samples(
     sample = ExchangeablePartGrounder._sample_undetermined_latents
 
     def recording_sample(grounder, node=None):
-        drawn.append(sample(grounder, node))
+        drawn.append(sample(grounder, node=node))
         return drawn[-1]
 
     np.random.seed(0)
@@ -191,7 +192,8 @@ def test_the_interventional_circuit_of_a_layered_fit_is_layered(layers_model):
     causal_circuit = causal_circuit_over(layers_model)
     assert isinstance(
         causal_circuit.backdoor_adjustment(
-            causal_circuit.causal_variables[0], causal_circuit.effect_variables[0]
+            cause_variable=causal_circuit.causal_variables[0],
+            effect_variable=causal_circuit.effect_variables[0],
         ),
         LayeredProbabilisticCircuit,
     )

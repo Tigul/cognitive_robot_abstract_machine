@@ -17,13 +17,15 @@ def resting_height(*, body: Body, surface: Body) -> float:
         `body` puts its bottom on the top of `surface`.
     """
     surface_top = (
-        surface.collision.as_bounding_box_collection_in_frame(surface._world.root)
+        surface.collision.bounding_box_collection_in_frame(
+            reference_frame=surface._world.root
+        )
         .bounding_box()
         .to_array_bounds()
         .upper[2]
     )
     body_bottom = (
-        body.collision.as_bounding_box_collection_in_frame(body)
+        body.collision.bounding_box_collection_in_frame(reference_frame=body)
         .bounding_box()
         .to_array_bounds()
         .lower[2]

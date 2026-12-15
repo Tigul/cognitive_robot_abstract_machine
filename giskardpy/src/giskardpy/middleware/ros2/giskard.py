@@ -28,6 +28,8 @@ from giskardpy.middleware.ros2.child_choices import (
 )
 from giskardpy.middleware.ros2.client_presence import ClientWatchdog, HeartbeatPresence
 from giskardpy.middleware.ros2.control_loop import ControlLoop
+from cramph.reported_statechart import NodeStatesPublisher
+from cramph.ros.statechart_topic import StatechartSynchronizerOnTopic, StatechartTopic
 from giskardpy.middleware.ros2.feedback_publisher import ActionFeedbackPublisher
 from giskardpy.middleware.ros2.graceful_shutdown import GracefulShutdownSignals
 from giskardpy.middleware.ros2.cycle_counter import CycleCounter
@@ -244,10 +246,20 @@ class Giskard:
         outgoing_world_updates = OutgoingWorldUpdates(
             world_synchronizer=self.world_synchronizer
         )
+        statechart_synchronizer = StatechartSynchronizerOnTopic(
+            sender=self.world_synchronizer.origin.sender,
+            topic=StatechartTopic(node=background_node.get_node()),
+            required_participants=[self.world_synchronizer],
+        )
+        self.executor.extensions.append(statechart_synchronizer)
         feedback_publisher = ActionFeedbackPublisher(
             executor=self.executor,
             action_server=action_server,
             outgoing_world_updates=outgoing_world_updates,
+            node_states_publisher=NodeStatesPublisher(
+                sender=self.world_synchronizer.origin.sender
+            ),
+            statechart_synchronizer=statechart_synchronizer,
         )
         cycle_counter = CycleCounter()
         world_updates = IncomingWorldUpdates(
@@ -279,6 +291,7 @@ class Giskard:
             idle_frequency=self.server_config.idle_frequency,
             debug_expression_publishing=self.debug_expression_publishing,
             trajectory_recording=self.trajectory_recording,
+            statechart_synchronizer=statechart_synchronizer,
         )
 
     def receive_child_choices(
@@ -393,11 +406,23 @@ class Giskard:
 
     @property
     def robots(self) -> list[AbstractRobot]:
-        return self.world.get_semantic_annotations_by_type(AbstractRobot)
+        """
+        :return: Every robot in the world.
+        """
+        return self.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AbstractRobot
+        )
 
     def _controlled_joints_sanity_check(self):
+        """
+        Checks that the world has controlled joints, and logs the movable joints that
+        are not controlled.
+
+        :raises NoControlledJointsError: If the world has connections but no controlled
+            joint.
+        """
         world = self.world
-        movable_joints = world.get_connections_by_type(ActiveConnection)
+        movable_joints = world.get_connections_by_type(connection_type=ActiveConnection)
         controlled_joints = [joint for joint in movable_joints if joint.is_controlled]
         non_controlled_joints = set(movable_joints).difference(set(controlled_joints))
         if len(controlled_joints) == 0 and len(world.connections) > 0:

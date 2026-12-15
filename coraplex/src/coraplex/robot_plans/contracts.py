@@ -10,13 +10,13 @@ from dataclasses import dataclass
 
 from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.facts.holding import Holding
-from coraplex.robot_plans.mixins import HasGraspChoice
+from coraplex.robot_plans.mixins import HasArmParameter, HasGraspCandidateParameter
 
 # %% taking hold
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class TakesHold(HasContract, HasGraspChoice, ABC):
+class TakesHold(HasContract, HasGraspCandidateParameter, HasArmParameter, ABC):
     """
     An action that ends with its arm holding the object its grasp is on.
     """
@@ -28,7 +28,7 @@ class TakesHold(HasContract, HasGraspChoice, ABC):
                 BecomesTrue(
                     fact=Holding(
                         end_effector=self.arm.end_effector,
-                        body=self.grasp.graspable.root,
+                        body=self.grasp_candidate.graspable.root,
                     )
                 )
             ]

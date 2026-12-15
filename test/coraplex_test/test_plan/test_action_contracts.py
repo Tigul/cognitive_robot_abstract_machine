@@ -50,7 +50,8 @@ from cramph.world_modification_nodes import MoveBranch
 from krrood.entity_query_language.factories import a, variable_from
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
 from krrood.utils import recursive_subclasses
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Milk,
@@ -68,14 +69,16 @@ from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
 # %% grasps of the milk on the counter
 
 
-def moved_pose(*, pose: Pose, along_y: float = 0.0, along_z: float = 0.0) -> Pose:
+def moved_pose(
+    *, pose: Pose3Dimensional, along_y: float = 0.0, along_z: float = 0.0
+) -> Pose3Dimensional:
     """
     :param pose: The pose to move.
     :param along_y: How far to move it along the y-axis of its frame, in metres.
     :param along_z: How far to move it along the z-axis of its frame, in metres.
     :return: A copy of `pose`, moved by those distances.
     """
-    moved = Pose(
+    moved = Pose3Dimensional(
         position=pose.position,
         orientation=pose.orientation,
         reference_frame=pose.reference_frame,
@@ -93,8 +96,8 @@ def moved_grasp(
     :return: `grasp`, moved along the axes of that frame as :func:`moved_pose` moves.
     """
     return GraspCandidate(
-        grasp.graspable,
-        moved_pose(pose=grasp.grasp_pose, along_y=along_y, along_z=along_z),
+        graspable=grasp.graspable,
+        grasp_pose=moved_pose(pose=grasp.grasp_pose, along_y=along_y, along_z=along_z),
     )
 
 
@@ -118,7 +121,7 @@ def milk_and_its_grasp(*, world) -> tuple[Milk, GraspCandidate]:
     :return: The milk on the counter, and the grasp it is picked up with elsewhere in
         the tests.
     """
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     return milk, milk.grasp_candidates()[0]
 
 
@@ -131,8 +134,8 @@ def in_front_of_the_counter(*, robot, world, action: StatechartNode) -> Sequence
         nodes=[
             ParkArmsAction(arms=robot.all_arms),
             NavigateAction(
-                target_location=Pose.from_xyz_rpy(
-                    1.5, 2.4, 0.0, reference_frame=world.root
+                planar_goal_pose=Pose2Dimensional.from_xy_yaw(
+                    x=1.5, y=2.4, reference_frame=world.root
                 )
             ),
             action,
@@ -150,7 +153,9 @@ def picking_up_then(
     return in_front_of_the_counter(
         robot=robot,
         world=world,
-        action=Sequence(nodes=[PickUpAction(grasp=grasp, arm=robot.right_arm), then]),
+        action=Sequence(
+            nodes=[PickUpAction(grasp_candidate=grasp, arm=robot.right_arm), then]
+        ),
     )
 
 
@@ -213,7 +218,9 @@ def test_a_grasp_that_closes_on_the_milk_holds_it(pr2_apartment_context):
     arm = robot.right_arm
     run_plan(
         in_front_of_the_counter(
-            robot=robot, world=world, action=GraspingAction(grasp=grasp, arm=arm)
+            robot=robot,
+            world=world,
+            action=GraspingAction(grasp_candidate=grasp, arm=arm),
         ),
         extensions,
     )
@@ -238,7 +245,7 @@ def test_a_grasp_that_closes_beside_the_milk_does_not_hold_it(
     world, robot, extensions = pr2_apartment_context
     milk, grasp = milk_and_its_grasp(world=world)
     arm = robot.right_arm
-    grasping = GraspingAction(grasp=missing_grasp(grasp=grasp), arm=arm)
+    grasping = GraspingAction(grasp_candidate=missing_grasp(grasp=grasp), arm=arm)
     run_plan(
         in_front_of_the_counter(robot=robot, world=world, action=grasping), extensions
     )
@@ -285,7 +292,7 @@ def test_the_milk_picked_up_is_not_supported(pr2_apartment_context):
         in_front_of_the_counter(
             robot=robot,
             world=world,
-            action=PickUpAction(grasp=grasp, arm=robot.right_arm),
+            action=PickUpAction(grasp_candidate=grasp, arm=robot.right_arm),
         ),
         extensions,
     )
@@ -304,7 +311,7 @@ def test_a_grasp_that_misses_does_not_achieve_its_effect(pr2_apartment_context):
     world, robot, extensions = pr2_apartment_context
     _, grasp = milk_and_its_grasp(world=world)
     grasping = GraspingAction(
-        grasp=grasp_above_the_milk(grasp=grasp), arm=robot.right_arm
+        grasp_candidate=grasp_above_the_milk(grasp=grasp), arm=robot.right_arm
     )
 
     with pytest.raises(EffectNotAchieved):
@@ -322,8 +329,8 @@ def test_a_place_needs_the_object_to_be_held(pr2_apartment_context):
     milk, _ = milk_and_its_grasp(world=world)
     place = PlaceAction(
         arm=robot.right_arm,
-        object_designator=milk,
-        target_location=milk.root.global_pose,
+        graspable=milk,
+        goal_pose=milk.root.global_pose,
     )
 
     with pytest.raises(PreconditionNotMet):
@@ -346,9 +353,7 @@ def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
         robot=robot,
         world=world,
         grasp=grasp,
-        then=PlaceAction(
-            arm=arm, object_designator=milk, target_location=milk.root.global_pose
-        ),
+        then=PlaceAction(arm=arm, graspable=milk, goal_pose=milk.root.global_pose),
     )
 
     run_plan(plan, [*extensions, ContractChecking()])
@@ -368,8 +373,8 @@ def placing_in_the_air(
     """
     return PlaceAction(
         arm=robot.right_arm,
-        object_designator=milk,
-        target_location=moved_pose(pose=milk.root.global_pose, along_z=0.2),
+        graspable=milk,
+        goal_pose=moved_pose(pose=milk.root.global_pose, along_z=0.2),
         contract_edits=contract_edits,
     )
 
@@ -448,9 +453,7 @@ def test_the_history_names_the_actions_that_took_and_released_the_hold(
         robot=robot,
         world=world,
         grasp=grasp,
-        then=PlaceAction(
-            arm=arm, object_designator=milk, target_location=milk.root.global_pose
-        ),
+        then=PlaceAction(arm=arm, graspable=milk, goal_pose=milk.root.global_pose),
     )
 
     run_plan(plan, [*extensions, checking])
@@ -477,8 +480,8 @@ def test_a_trial_keeps_a_history_of_its_own(pr2_apartment_context):
     checking = ContractChecking()
     place = a(PlaceAction)(
         arm=robot.right_arm,
-        object_designator=milk,
-        target_location=variable_from([milk.root.global_pose]),
+        graspable=milk,
+        goal_pose=variable_from([milk.root.global_pose]),
     )
     plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
 
@@ -523,7 +526,9 @@ def test_geometry_alone_cannot_tell_that_a_closed_hand_holds_the_milk(
     arm = robot.right_arm
     run_plan(
         in_front_of_the_counter(
-            robot=robot, world=world, action=GraspingAction(grasp=grasp, arm=arm)
+            robot=robot,
+            world=world,
+            action=GraspingAction(grasp_candidate=grasp, arm=arm),
         ),
         extensions,
     )
@@ -549,8 +554,8 @@ def leaving_the_milk_behind_and_placing_it(*, robot, world) -> Sequence:
                 MoveBranch(branch_root=milk.root, new_parent=world.root),
                 PlaceAction(
                     arm=robot.right_arm,
-                    object_designator=milk,
-                    target_location=moved_pose(pose=milk.root.global_pose, along_y=0.4),
+                    graspable=milk,
+                    goal_pose=moved_pose(pose=milk.root.global_pose, along_y=0.4),
                 ),
             ]
         ),
@@ -748,7 +753,7 @@ def test_an_added_effect_is_checked(pr2_apartment_context):
     milk, grasp = milk_and_its_grasp(world=world)
     staying_supported = AddEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
     pick_up = PickUpAction(
-        grasp=grasp, arm=robot.right_arm, contract_edits=[staying_supported]
+        grasp_candidate=grasp, arm=robot.right_arm, contract_edits=[staying_supported]
     )
 
     with pytest.raises(EffectNotAchieved) as raised:
@@ -773,7 +778,7 @@ def test_a_fact_added_as_maintained_fails_the_action_once_seen_false(
         end_effector=robot.left_arm.end_effector, body=milk.root
     )
     pick_up = PickUpAction(
-        grasp=grasp,
+        grasp_candidate=grasp,
         arm=robot.right_arm,
         contract_edits=[MaintainFact(fact=held_by_the_left_hand)],
     )
@@ -801,10 +806,10 @@ def test_an_action_tried_in_a_copy_of_the_world_keeps_its_contract_edits(
     )
     copied_world = deepcopy(world)
 
-    [edit] = place.rebound_to(copied_world).contract_edits
+    [edit] = place.rebound_to(world=copied_world).contract_edits
 
     assert edit.effect.fact.body is copied_world.get_kinematic_structure_entity_by_id(
-        milk.root.id
+        entity_id=milk.root.id
     )
 
 
@@ -821,7 +826,7 @@ def test_an_action_is_sent_with_its_contract_edits(pr2_apartment_context):
     executor = simulated_executor(extensions)
 
     received = StatechartSentThroughJSON.received_in(
-        statechart_of(executor, place), executor.context
+        sent=statechart_of(executor, place), context=executor.context
     ).received
 
     assert received.get_node_by_index(index=place.index).contract_edits == [
@@ -840,10 +845,8 @@ def test_a_place_statement_hands_its_contract_edits_to_every_candidate(
     milk, grasp = milk_and_its_grasp(world=world)
     place = a(PlaceAction)(
         arm=robot.right_arm,
-        object_designator=milk,
-        target_location=variable_from(
-            [moved_pose(pose=milk.root.global_pose, along_z=0.2)]
-        ),
+        graspable=milk,
+        goal_pose=variable_from([moved_pose(pose=milk.root.global_pose, along_z=0.2)]),
         contract_edits=[leaving_unsupported(milk=milk)],
     )
     plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
@@ -869,8 +872,8 @@ def test_no_model_describes_the_contract_edits_of_a_statement(pr2_apartment_cont
         return UnderspecifiedParameters(
             statement=a(PlaceAction)(
                 arm=robot.right_arm,
-                object_designator=milk,
-                target_location=variable_from([milk.root.global_pose]),
+                graspable=milk,
+                goal_pose=variable_from([milk.root.global_pose]),
                 contract_edits=contract_edits,
             )
         )
@@ -893,11 +896,11 @@ def test_grounding_passes_over_a_grasp_that_would_miss(pr2_apartment_context):
     _, grasp = milk_and_its_grasp(world=world)
     above = grasp_above_the_milk(grasp=grasp)
     statement = a(GraspingAction)(
-        grasp=variable_from([above, grasp]), arm=robot.right_arm
+        grasp_candidate=variable_from([above, grasp]), arm=robot.right_arm
     )
     plan = in_front_of_the_counter(robot=robot, world=world, action=statement)
 
     run_plan(plan, extensions)
 
     [grasping] = [node for node in plan.descendants if isinstance(node, GraspingAction)]
-    assert grasping.grasp is grasp
+    assert grasping.grasp_candidate is grasp

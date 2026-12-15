@@ -188,9 +188,9 @@ class HasContract(Action, ABC):
     An action that states what must hold before it starts, what it keeps true while it
     runs, and what it changes.
 
-    The contract is read from the action's parameters only, so it can be read on every
-    candidate a statement produces. Facts kept true are watched on every tick, the rest
-    only where the context holds a :class:`ContractChecking`.
+    The contract is read from the action's parameters only, so every candidate of a
+    statement has one. Only where the context holds a :class:`ContractChecking` is more
+    than the facts kept true checked.
     """
 
     contract_edits: list[ContractEdit] = field(

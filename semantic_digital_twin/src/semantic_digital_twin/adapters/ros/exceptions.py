@@ -1,26 +1,26 @@
+"""
+Exceptions of the ROS 2 adapters of semantic digital twin.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from typing_extensions import TYPE_CHECKING
-
 from krrood.exceptions import DataclassException
+from krrood_synchronization.messages import Sender
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.exceptions import UsageError
 
-if TYPE_CHECKING:
-    from semantic_digital_twin.adapters.ros.messages import MetaData
 
-
-@dataclass
+@dataclass(kw_only=True)
 class ROS2ConversionError(DataclassException):
     """
     Base class for errors that occur during ROS2 message conversion.
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class CannotConvertSemDTToRos2Error(ROS2ConversionError):
     """
     Raised when a semDT object cannot be converted to a ROS2 message.
@@ -38,7 +38,7 @@ class CannotConvertSemDTToRos2Error(ROS2ConversionError):
         return ""
 
 
-@dataclass
+@dataclass(kw_only=True)
 class CannotConvertRos2ToSemDTError(ROS2ConversionError):
     """
     Raised when a ROS2 message cannot be converted to a semDT object.
@@ -56,7 +56,7 @@ class CannotConvertRos2ToSemDTError(ROS2ConversionError):
         return ""
 
 
-@dataclass
+@dataclass(kw_only=True)
 class LaserScanBeamCountMismatch(ROS2ConversionError):
     """
     Raised when a laser scan holds a different number of measurements than the beams its
@@ -83,16 +83,16 @@ class LaserScanBeamCountMismatch(ROS2ConversionError):
 # %% world updates that cannot be applied
 
 
-@dataclass
+@dataclass(kw_only=True)
 class WorldUpdateReferencesUnknownEntityError(UsageError):
     """
     Raised when an update refers to an entity this world never received, which leaves
     everything the missing update carried out of reach.
     """
 
-    publisher: MetaData
+    sender: Sender
     """
-    The synchronizer whose update could not be applied.
+    The node whose update could not be applied.
     """
 
     entity_id: UUID
@@ -114,7 +114,7 @@ class WorldUpdateReferencesUnknownEntityError(UsageError):
             else f"'{self.entity_id}'"
         )
         return (
-            f"The update of '{self.publisher.node_name}' refers to the entity "
+            f"The update of '{self.sender.node_name}' refers to the entity "
             f"{named_entity}, which this world never received."
         )
 
@@ -126,43 +126,10 @@ class WorldUpdateReferencesUnknownEntityError(UsageError):
         )
 
 
-@dataclass
-class SynchronizerDivergedError(UsageError):
-    """
-    Reports that an update of another synchronizer could not be applied, so that the
-    world may differ from the publisher's from then on.
-
-    .. warning:: A model modification that failed part-way stays applied as far as it
-        got, so the world may hold part of the failed update.
-    """
-
-    publisher: MetaData
-    """
-    The synchronizer whose update could not be applied.
-    """
-
-    sequence_number: int
-    """
-    The position of that update in the stream of its publisher.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"Update #{self.sequence_number} of '{self.publisher.node_name}' could not "
-            f"be applied, so this world may differ from the one of the publisher."
-        )
-
-    def suggest_correction(self) -> str:
-        return (
-            "fetch the world from the publisher again, or stop relying on it being "
-            "synchronized with that publisher."
-        )
-
-
 # %% services
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ServiceUnavailableError(DataclassException):
     """
     Raised when a service does not become available in time.
@@ -183,7 +150,7 @@ class ServiceUnavailableError(DataclassException):
 # %% topics and messages
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TopicNotFoundError(DataclassException):
     """
     Raised when no topic of a message type is found on the ROS 2 graph.
@@ -215,7 +182,7 @@ class TopicNotFoundError(DataclassException):
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class AmbiguousTopicError(DataclassException):
     """
     Raised when a single topic of a message type was expected but several were found.
@@ -242,7 +209,7 @@ class AmbiguousTopicError(DataclassException):
         return "Name the topic explicitly."
 
 
-@dataclass
+@dataclass(kw_only=True)
 class NoMessageReceivedError(DataclassException):
     """
     Raised when no message arrives on a topic in time.

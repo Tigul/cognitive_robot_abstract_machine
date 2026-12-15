@@ -11,37 +11,39 @@ import numpy as np
 import pandas as pd
 import pytest
 from typing_extensions import Any
-from probabilistic_model.causal_structure.domain_causal_knowledge import (
+from krrood.probabilistic_models.causal_structure.domain_causal_knowledge import (
     DomainCausalKnowledge,
 )
-from probabilistic_model.causal_structure.exceptions import InvalidAdjustmentSet
-from probabilistic_model.causal_structure.graph import (
+from krrood.probabilistic_models.causal_structure.exceptions import InvalidAdjustmentSet
+from krrood.probabilistic_models.causal_structure.graph import (
     CausalGraph,
     EdgeMark,
     GraphEdge,
     GraphNode,
     NodeLevel,
 )
-from probabilistic_model.causal_structure.identification import (
+from krrood.probabilistic_models.causal_structure.identification import (
     InvalidDeclaredAdjustmentRepair,
 )
-from probabilistic_model.causal_structure.learning import (
+from krrood.probabilistic_models.causal_structure.learning import (
     CausalStructureLearner,
     LearnedCausalStructure,
     RelationalCausalStructureLearner,
 )
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.jpt.variables import infer_variables_from_dataframe
-from probabilistic_model.learning.learning_method import StratifiedLearning
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.structure.jpt.variables import (
+    infer_variables_from_dataframe,
+)
+from krrood.probabilistic_models.learning.learning_method import StratifiedLearning
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit,
     MarginalDeterminismTreeNode,
 )
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit,
 )
-from random_events.product_algebra import Event
-from random_events.variable import Integer
+from krrood.random_events.product_algebra import Event
+from krrood.random_events.variable import Integer
 
 from krrood.parametrization.causal_relation import (
     AttributeEndpoint,
@@ -155,12 +157,16 @@ def summer_structures(edges: list[FieldEdge]) -> dict[type, LearnedCausalStructu
     )
     nodes = [
         GraphNode(
-            variable=Integer(f"SummerDay.{summer_field.name}"),
+            variable=Integer(name=f"SummerDay.{summer_field.name}"),
             level=NodeLevel.EXAMPLE_ATTRIBUTE,
         )
         for summer_field in fields(SummerDay)
     ]
-    return {SummerDay: LearnedCausalStructure(relations, nodes, summer_rows())}
+    return {
+        SummerDay: LearnedCausalStructure(
+            relations=relations, nodes=nodes, training_rows=summer_rows()
+        )
+    }
 
 
 def true_summer_edges() -> list[FieldEdge]:
@@ -188,14 +194,16 @@ def summer_circuit_registry(causes: list[str]) -> CausalCircuitRegistry:
     circuit = StratifiedLearning(
         variables=[variable.name for variable in cause_variables],
         method=JointProbabilityTree(),
-    ).fit(rows, variables)
+    ).fit(data=rows, variables=variables)
     return CausalCircuitRegistry(
         circuits={
             SummerDay: CausalCircuit.from_probabilistic_circuit(
-                circuit,
-                MarginalDeterminismTreeNode.from_variable_order(cause_variables),
-                cause_variables,
-                [effect_variable],
+                circuit=circuit,
+                marginal_determinism_tree=MarginalDeterminismTreeNode.from_variable_order(
+                    causal_variables=cause_variables
+                ),
+                causal_variables=cause_variables,
+                effect_variables=[effect_variable],
             )
         }
     )
@@ -388,9 +396,9 @@ class FixedEdgesLearner(CausalStructureLearner):
     ) -> CausalGraph:
         by_name = {node.name: node for node in nodes}
         return CausalGraph.from_edges(
-            nodes,
-            [
-                GraphEdge.directed_edge(by_name[parent], by_name[child])
+            nodes=nodes,
+            edges=[
+                GraphEdge.directed_edge(parent=by_name[parent], child=by_name[child])
                 for child, parents in self.parent_names.items()
                 if child in by_name
                 for parent in parents
@@ -425,13 +433,17 @@ def test_derived_count_survives_the_relational_trim(fitted_circuit, scenario, re
     [x] = parameters.search_cause_variables
     [y] = parameters.effect_variables_from_causes_effect
     learner = RelationalCausalStructureLearner(
-        ClassDiagram(
+        class_diagram=ClassDiagram(
             classes=[SceneRoom, SceneObject, KRROODPosition, KRROODOrientation]
         ),
-        FixedEdgesLearner(parent_names={x.name: [count.name], y.name: [count.name]}),
+        learner=FixedEdgesLearner(
+            parent_names={x.name: [count.name], y.name: [count.name]}
+        ),
     )
     backend = ProbabilisticBackend(
-        causal_structures={SceneRoom: learner.learn(circuit, list(scenario))}
+        causal_structures={
+            SceneRoom: learner.learn(circuit=circuit, instances=list(scenario))
+        }
     )
 
     backend.choose_adjustment_sets(parameters=parameters, expression=query)
@@ -458,11 +470,13 @@ def effect_probability_within(
     :return: The effect's probability within one region of the cause.
     """
     truncated = interventional.truncated(
-        region.fill_missing_variables_pure(interventional.variables)
+        event=region.fill_missing_variables_pure(variables=interventional.variables)
     ).distribution
     return float(
         truncated.probability(
-            effect_event.fill_missing_variables_pure(truncated.variables)
+            event=effect_event.fill_missing_variables_pure(
+                variables=truncated.variables
+            )
         )
     )
 
@@ -487,7 +501,11 @@ def test_range_spans_the_answers_of_each_candidate():
         statement=query
     ).truncation_assignments_from_where_conditions
     candidates = [
-        causal_circuit.backdoor_adjustment(ice_cream, drowning, adjustment)
+        causal_circuit.backdoor_adjustment(
+            cause_variable=ice_cream,
+            effect_variable=drowning,
+            adjustment_variables=adjustment,
+        )
         for adjustment in ([], [season])
     ]
 
@@ -505,7 +523,7 @@ def test_range_spans_the_answers_of_each_candidate():
                 for candidate in candidates
             ]
             for region in causal_circuit._extract_disjoint_regions_for_variable(
-                ice_cream
+                variable=ice_cream
             )
         )
     ]

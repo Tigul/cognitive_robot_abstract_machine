@@ -71,26 +71,30 @@ class Holding(ObservableFact, Triple[EndEffector, Body]):
         #  is out of the hand's reach, never a hold that is true.
         tool_frame = self.end_effector.tool_frame
         distance = world.compose_forward_kinematics_expression(
-            tool_frame, self.body
+            root=tool_frame, tip=self.body
         ).position.norm()
         # How far the hand's own bodies reach from its tool frame, leaving out what
         # hangs below it, and the body from its origin, as they are when it is built.
         held_bodies = self.end_effector.held_bodies
         hand_reach = (
             BoundingBoxCollection.merge_all(
-                (
-                    hand_body.collision.as_bounding_box_collection_in_frame(tool_frame)
+                collections=(
+                    hand_body.collision.bounding_box_collection_in_frame(
+                        reference_frame=tool_frame
+                    )
                     for hand_body in self.end_effector.bodies_with_collision
                     if hand_body not in held_bodies
                 ),
-                tool_frame,
+                reference_frame=tool_frame,
             )
             .bounding_box()
             .to_array_bounds()
             .enclosing_radius
         )
         body_reach = (
-            self.body.collision.as_bounding_box_collection_in_frame(self.body)
+            self.body.collision.bounding_box_collection_in_frame(
+                reference_frame=self.body
+            )
             .bounding_box()
             .to_array_bounds()
             .enclosing_radius

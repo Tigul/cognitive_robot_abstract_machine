@@ -19,7 +19,7 @@ from krrood.entity_query_language.factories import (
 from krrood.entity_query_language.core.variable import Variable as KRROODVariable
 from krrood.entity_query_language.query.match import Match
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
-from random_events.interval import singleton, reals
+from krrood.random_events.interval import singleton, reals
 
 from ..dataset.example_classes import (
     KRROODOrientation,
@@ -215,7 +215,7 @@ def test_model_sample_from_bindings_inverts_bindings_from_model_samples():
     model = parameters.resolve_conditioned_and_truncated_model(
         model=FullyFactorizedRegistry().get_model(parameters=parameters)
     )
-    samples = model.sample(1)
+    samples = model.sample(amount=1)
     [bindings] = parameters.bindings_from_model_samples(
         variables=model.variables, samples=samples
     )

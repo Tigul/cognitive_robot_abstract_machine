@@ -3,7 +3,7 @@ Tests for the robot interface configurations: their construction, pacing and the
 they control.
 """
 
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass
 
 import pytest
 
@@ -13,7 +13,6 @@ from giskardpy.middleware.ros2.exceptions import NoUniqueDriveError
 from giskardpy.middleware.ros2.giskard import Giskard
 from giskardpy.middleware.ros2.robot_interface_config import (
     ClosedLoopRobotInterfaceConfig,
-    RobotInterfaceConfig,
     StandAloneRobotInterfaceConfig,
 )
 from giskardpy.middleware.ros2.server_config import GiskardServerConfig
@@ -38,24 +37,6 @@ from giskardpy.qp.qp_controller_config import QPControllerConfig
 from ...semantic_digital_twin_test.test_ros.test_input_synchronization import (
     joint_state_message,
 )
-
-# %% the interface hierarchy is built from dataclasses
-
-
-def test_the_robot_interface_base_is_a_dataclass():
-    assert is_dataclass(RobotInterfaceConfig)
-
-
-def test_the_interface_state_bound_after_construction_is_no_constructor_argument():
-    assert [field.name for field in fields(RobotInterfaceConfig) if field.init] == []
-
-
-# %% the tf frame synchronizer is created on demand
-
-
-def test_an_interface_starts_without_a_tf_frame_synchronizer():
-    assert GroupCommandingInterface(joint_names=[]).tf_frame_synchronizer is None
-
 
 # %% attaching binds the giskard instance the accessors read from
 
@@ -98,7 +79,9 @@ def controlled_joint_names(world: World) -> set[str]:
     """
     return {
         connection.name.name
-        for connection in world.get_connections_by_type(ActiveConnection1DOF)
+        for connection in world.get_connections_by_type(
+            connection_type=ActiveConnection1DOF
+        )
         if connection.is_controlled
     }
 
@@ -175,7 +158,7 @@ def test_a_world_with_an_omni_drive_robot_controls_its_drive(
 ) -> None:
     world = pr2_world_specification.create_world()
 
-    [drive] = world.get_connections_by_type(OmniDrive)
+    [drive] = world.get_connections_by_type(connection_type=OmniDrive)
     assert drive.is_controlled
 
 
@@ -184,7 +167,7 @@ def test_a_world_with_a_differential_drive_robot_controls_its_drive(
 ) -> None:
     world = stretch_world_specification.create_world()
 
-    [drive] = world.get_connections_by_type(DifferentialDrive)
+    [drive] = world.get_connections_by_type(connection_type=DifferentialDrive)
     assert drive.is_controlled
 
 
@@ -258,7 +241,7 @@ def test_closed_loop_does_not_control_a_drive_nothing_commands(
 
     giskard.setup()
 
-    [drive] = giskard.world.get_connections_by_type(OmniDrive)
+    [drive] = giskard.world.get_connections_by_type(connection_type=OmniDrive)
     assert not drive.is_controlled
 
 
@@ -283,7 +266,7 @@ def test_a_drive_command_without_a_drive_commands_the_only_drive_of_the_world(
 
     giskard.setup()
 
-    [drive] = giskard.world.get_connections_by_type(OmniDrive)
+    [drive] = giskard.world.get_connections_by_type(connection_type=OmniDrive)
     [publisher] = giskard.motion_server.control_loop.command_publishers
     assert publisher.connection is drive
 

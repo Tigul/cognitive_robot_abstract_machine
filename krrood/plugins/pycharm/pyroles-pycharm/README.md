@@ -5,21 +5,21 @@ companion VS Code extension provides — so completion, type inference, and Go�
 work on delegated attributes.
 
 ```python
-@dataclass
+@dataclass(kw_only=True)
 class Role(Generic[RoleTakerT]):
     def __getattr__(self, name: str) -> Any:
         return getattr(self.role_taker, name)
 
-@dataclass
+@dataclass(kw_only=True)
 class Person:
     name: str
     age: int
 
-@dataclass
+@dataclass(kw_only=True)
 class Teacher(Role[Person]):                  # the taker type is the generic argument
     courses: list[str] = field(default_factory=list)
 
-teacher = Teacher(role_taker=Person("Ahmed", 20))
+teacher = Teacher(role_taker=Person(name="Ahmed", age=20))
 teacher.name   # ← autocompletes, infers `str`, and Ctrl/Cmd+Click jumps to Person.name
 ```
 
@@ -82,7 +82,7 @@ because each injected member resolves to the *real* declaration in the taker cla
 This plugin lives inside the cram monorepo at `krrood/plugins/pycharm/pyroles-pycharm/`. It is a
 self-contained Gradle project — all commands below run from this directory — and is built and
 published independently of the Python workspace. The krrood `Role` base it targets is defined at
-`krrood/src/krrood/patterns/role.py`.
+`krrood/krrood-core/src/krrood/patterns/role.py`.
 
 ```
 pyroles-pycharm/
@@ -262,4 +262,4 @@ then add `bundledPlugin("PythonCore")` to its `intellijPlatform { … }` depende
 
 ## License
 
-MIT.
+BSD 3-Clause, see the [krrood LICENSE](../../../LICENSE).

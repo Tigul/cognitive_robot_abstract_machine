@@ -18,14 +18,18 @@ from cramph.statechart import Statechart
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
 from giskardpy.qp.qp_controller_config import QPControllerConfig
 from numpy import pi
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Vector3
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Vector3Dimensional,
+)
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
 )
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.specifications.robots import RobotSpecification
+from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 
 
 @pytest.fixture()
@@ -41,14 +45,16 @@ class HSRTester(GiskardTester):
     def __post_init__(self):
         super().__post_init__()
         self.base_footprint = self.api.world.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+            name="base_footprint"
         )
         self.map = self.api.world.root
 
     def setup_giskard(self) -> Giskard:
         return Giskard(
             world_source=WorldSpecification(
-                robots=[RobotSpecification.specify_real_robot(HSRB)]
+                robots=[
+                    RobotSpecification.specify_real_robot(semantic_annotation_type=HSRB)
+                ]
             ),
             robot_interface_config=StandAloneRobotInterfaceConfig(),
             server_config=GiskardServerConfig(),
@@ -79,20 +85,21 @@ def test_move_base(giskard: HSRTester) -> None:
             node := Sequence(
                 nodes=[
                     SetOdometry(
-                        base_pose=HomogeneousTransformationMatrix.from_xyz_axis_angle(
+                        base_pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_axis_angle(
                             x=1.0,
                             y=1.0,
-                            axis=Vector3.Z(),
+                            axis=Vector3Dimensional.Z(),
                             angle=pi / 3,
                             reference_frame=giskard.map,
                         ),
                     ),
                     CartesianPose(
-                        root_link=giskard.default_root,
-                        tip_link=giskard.base_footprint,
-                        goal_pose=Pose.from_xyz_axis_angle(
+                        kinematic_chain=KinematicChain(
+                            root=giskard.default_root, tip=giskard.base_footprint
+                        ),
+                        goal_pose=Pose3Dimensional.from_xyz_axis_angle(
                             x=1.0,
-                            axis=Vector3.Z(),
+                            axis=Vector3Dimensional.Z(),
                             angle=pi,
                             reference_frame=giskard.map,
                         ),

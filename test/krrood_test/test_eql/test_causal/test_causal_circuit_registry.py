@@ -1,17 +1,17 @@
 from dataclasses import dataclass
 
-from probabilistic_model.distributions.uniform import UniformDistribution
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.distributions.uniform import UniformDistribution
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit,
     MarginalDeterminismTreeNode,
 )
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit,
     ProductUnit,
     leaf,
 )
-from random_events.interval import closed
-from random_events.variable import Continuous
+from krrood.random_events.interval import closed
+from krrood.random_events.variable import Continuous
 
 from krrood.entity_query_language.factories import a, cause
 from krrood.parametrization.model_registries import CausalCircuitRegistry
@@ -30,27 +30,29 @@ class Place:
 
 
 def _build_pick_causal_circuit() -> CausalCircuit:
-    arm = Continuous("Pick.arm")
-    success = Continuous("Pick.success")
+    arm = Continuous(name="Pick.arm")
+    success = Continuous(name="Pick.success")
     circuit = ProbabilisticCircuit()
     root = ProductUnit(probabilistic_circuit=circuit)
     root.add_subcircuit(
-        leaf(
+        subcircuit=leaf(
             UniformDistribution(variable=arm, interval=closed(0, 1).simple_sets[0]),
             circuit,
         )
     )
     root.add_subcircuit(
-        leaf(
+        subcircuit=leaf(
             UniformDistribution(variable=success, interval=closed(0, 1).simple_sets[0]),
             circuit,
         )
     )
     return CausalCircuit.from_probabilistic_circuit(
-        circuit,
-        MarginalDeterminismTreeNode.from_variable_order([arm]),
-        [arm],
-        [success],
+        circuit=circuit,
+        marginal_determinism_tree=MarginalDeterminismTreeNode.from_variable_order(
+            causal_variables=[arm]
+        ),
+        causal_variables=[arm],
+        effect_variables=[success],
     )
 
 

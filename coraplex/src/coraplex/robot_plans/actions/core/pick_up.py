@@ -1,22 +1,42 @@
+"""
+Actions that take hold of an object: reaching for it, grasping it, picking it up and
+holding it in place.
+"""
+
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 
+from coraplex.datastructures.enums import GraspOutcome
 from coraplex.robot_plans.actions.base import ParallelAction, SequentialAction
 from coraplex.robot_plans.contracts import TakesHold
+from krrood.class_diagrams.class_diagram import ClassDiagram
+from krrood.entity_query_language.factories import variable
+from krrood.parametrization.causal_relation import CausalRelation
+from krrood.patterns.classproperty import classproperty
 from cramph.composites import Parallel
 from cramph.node import StatechartNode
+from giskardpy.motion_statechart.mixins import (
+    HasTolerateFingerStallParameter,
+    HasFingerStallMinimumTimeParameter,
+)
 from coraplex.robot_plans.mixins import (
-    ReattachesBranches,
-    HasApproachesGraspPoses,
-    HasGraspDetectionThreshold,
+    HasArmParameter,
+    HasGraspApproach,
+    HasGraspCandidateParameter,
+    HasGraspDetectionThresholdParameter,
+    HasMaxGraspClosingVelocityParameter,
+    HasLiftCruiseLinearVelocityParameter,
+    HasObjectFrictionParameter,
+    HasPreApproachCruiseLinearVelocityParameter,
+    HasFinalApproachCruiseLinearVelocityParameter,
     MovesToolCenterPoint,
     OperatesGripper,
-    PickUpTuningParameters,
-    ReachTuningParameters,
+    ReattachesBranches,
 )
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
 from giskardpy.motion_statechart.weights import DefaultWeights
@@ -27,10 +47,15 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 )
 from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
-from semantic_digital_twin.semantic_annotations.mixins import HasGraspCandidates
+from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.robots.robot_parts import Arm, EndEffector
 from krrood_spatial_math.spatial_types import RotationMatrix
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import (
+    Point3Dimensional,
+    Pose3Dimensional,
+    Vector3Dimensional,
+)
+from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 
 logger = logging.getLogger(__name__)
 
@@ -40,22 +65,15 @@ class ReachAction(
     MovesToolCenterPoint,
     OperatesGripper,
     SequentialAction,
-    HasApproachesGraspPoses,
-    ReachTuningParameters,
-    HasGraspDetectionThreshold,
+    HasGraspCandidateParameter,
+    HasArmParameter,
+    HasGraspApproach,
+    HasPreApproachCruiseLinearVelocityParameter,
+    HasFinalApproachCruiseLinearVelocityParameter,
+    HasGraspDetectionThresholdParameter,
 ):
     """
     Let the robot reach a specific pose.
-    """
-
-    arm: Arm
-    """
-    The arm that should be used for pick up.
-    """
-
-    grasp: GraspCandidate
-    """
-    The grasp the fingers should close on, which also names the object it is on.
     """
 
     reverse_reach_order: bool = False
@@ -79,29 +97,31 @@ class ReachAction(
 
     def create_steps(self) -> list[StatechartNode]:
         poses = self.grasp_pose_sequence(
-            self.grasp.grasp_pose, self.arm.end_effector, self.grasp
+            reference_T_grasp=self.grasp_candidate.grasp_pose,
+            end_effector=self.arm.end_effector,
+            grasp_candidate=self.grasp_candidate,
         )
         pre_pose = poses.retreat if self.reverse_reach_order else poses.pre_grasp
         children = [
             self.tool_center_point_goal(
-                pre_pose,
-                self.arm,
-                max_linear_velocity=self.pre_approach_linear_velocity,
+                target=pre_pose,
+                arm=self.arm,
+                cruise_linear_velocity=self.pre_approach_cruise_linear_velocity,
             ),
         ]
         if self.open_gripper_at_pre_pose:
             children.append(
                 self.gripper_goal_type.create_gripper_goal(
                     configuration=self.arm.end_effector.default_configuration(
-                        GripperState.OPEN
+                        state_type=GripperState.OPEN
                     )
                 )
             )
         children.append(
             self.tool_center_point_goal(
-                poses.grasp,
-                self.arm,
-                max_linear_velocity=self.final_approach_linear_velocity,
+                target=poses.grasp,
+                arm=self.arm,
+                cruise_linear_velocity=self.final_approach_cruise_linear_velocity,
             )
         )
         return children
@@ -113,27 +133,22 @@ class PickUpAction(
     MovesToolCenterPoint,
     ReattachesBranches,
     SequentialAction,
-    HasApproachesGraspPoses,
-    PickUpTuningParameters,
-    HasGraspDetectionThreshold,
+    HasGraspApproach,
+    HasPreApproachCruiseLinearVelocityParameter,
+    HasFinalApproachCruiseLinearVelocityParameter,
+    HasMaxGraspClosingVelocityParameter,
+    HasLiftCruiseLinearVelocityParameter,
+    HasObjectFrictionParameter,
+    HasGraspDetectionThresholdParameter,
+    HasTolerateFingerStallParameter,
+    HasFingerStallMinimumTimeParameter,
 ):
     """
     Let the robot pick up an object: take hold of it and lift it clear of its support.
     """
 
-    tolerate_grasp_stall: bool = False
-    """
-    Whether the CLOSE motion's completion also tolerates a stalled grasp (see
-    :attr:`~giskardpy.motion_statechart.tasks.gripper.MoveFingers.tolerate_stall`).
-
-    Opt-in rather than always on: building the stall monitor needs a velocity variable
-    for every one of the gripper's connections, which is not guaranteed for every robot
-    -- it crashes on Tracy's real-execution gripper, whose connections do not all have
-    one.
-    """
-
     @classmethod
-    def from_above(cls, graspable: HasGraspCandidates, arm: Arm) -> PickUpAction:
+    def from_above(cls, *, graspable: IsGraspable, arm: Arm) -> PickUpAction:
         """
         :param graspable: The annotation of an object standing upright.
         :param arm: The arm that picks it up.
@@ -141,39 +156,39 @@ class PickUpAction(
             z-axis.
         """
         grasp = GraspCandidate(
-            graspable,
-            Pose(
+            graspable=graspable,
+            grasp_pose=Pose3Dimensional(
                 orientation=RotationMatrix.from_rpy(pitch=np.pi / 2).quaternion,
                 reference_frame=graspable.root,
             ),
         )
-        return cls(grasp=grasp, arm=arm)
+        return cls(grasp_candidate=grasp, arm=arm)
 
     def _grasp_steps(self) -> list[StatechartNode]:
         """
         A pick-up is a grasp the world is then told about: the object hangs off the tool
         frame afterwards, which is what makes it move with the arm.
 
-        :return: The steps taking :attr:`grasp`, without lifting the object.
+        :return: The steps taking :attr:`grasp_candidate`, without lifting the object.
         """
         return [
             GraspingAction(
-                grasp=self.grasp,
+                grasp_candidate=self.grasp_candidate,
                 arm=self.arm,
                 approach_clearance=self.approach_clearance,
                 retreat_distance=self.retreat_distance,
-                pre_approach_linear_velocity=self.pre_approach_linear_velocity,
-                final_approach_linear_velocity=self.final_approach_linear_velocity,
-                grasp_closing_velocity=self.grasp_closing_velocity,
-                grasp_stall_minimum_time=self.grasp_stall_minimum_time,
-                tolerate_grasp_stall=self.tolerate_grasp_stall,
+                pre_approach_cruise_linear_velocity=self.pre_approach_cruise_linear_velocity,
+                final_approach_cruise_linear_velocity=self.final_approach_cruise_linear_velocity,
+                max_grasp_closing_velocity=self.max_grasp_closing_velocity,
+                finger_stall_minimum_time=self.finger_stall_minimum_time,
+                tolerate_finger_stall=self.tolerate_finger_stall,
                 grasp_detection_threshold=self.grasp_detection_threshold,
                 position_threshold=self.position_threshold,
                 orientation_threshold=self.orientation_threshold,
             ),
             *self.reattach(
-                self.grasp.graspable.root,
-                self.arm.end_effector.tool_frame,
+                branch_root=self.grasp_candidate.graspable.root,
+                new_parent=self.arm.end_effector.tool_frame,
             ),
         ]
 
@@ -186,17 +201,39 @@ class PickUpAction(
         return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
 
     def create_steps(self) -> list[StatechartNode]:
-        lift_to_pose = self.grasp_pose_sequence(
-            self.grasp.grasp_pose, self.arm.end_effector, self.grasp
-        ).retreat
         return [
             *self._grasp_steps(),
             self.tool_center_point_goal(
-                lift_to_pose,
-                self.arm,
-                max_linear_velocity=self.lift_linear_velocity,
+                target=self._lift_goal(),
+                arm=self.arm,
+                cruise_linear_velocity=self.lift_cruise_linear_velocity,
             ),
         ]
+
+    def _lift_goal(self) -> Pose3Dimensional:
+        """
+        :return: The tool frame goal :attr:`retreat_distance` straight up from where the
+            tool frame stands once the fingers closed, keeping its orientation, so an
+            object that turned between the fingers as they closed does not turn the
+            hand.
+        """
+        world = self.world
+        tool_frame = self.arm.end_effector.tool_frame
+        tool_goal_at_grasp = self.arm.end_effector.tool_frame_goal_for_grasp(
+            grasp_pose=self.grasp_candidate.grasp_pose
+        )
+        tool_T_root = (
+            world.transform(spatial_object=tool_goal_at_grasp, target_frame=world.root)
+            .to_coordinate_change()
+            .inverse()
+        )
+        lift = tool_T_root @ Vector3Dimensional(
+            z=self.retreat_distance, reference_frame=world.root
+        )
+        return Pose3Dimensional(
+            position=Point3Dimensional(reference_frame=tool_frame) + lift,
+            reference_frame=tool_frame,
+        )
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -205,9 +242,15 @@ class GraspingAction(
     MovesToolCenterPoint,
     OperatesGripper,
     SequentialAction,
-    HasApproachesGraspPoses,
-    PickUpTuningParameters,
-    HasGraspDetectionThreshold,
+    HasGraspApproach,
+    HasPreApproachCruiseLinearVelocityParameter,
+    HasFinalApproachCruiseLinearVelocityParameter,
+    HasMaxGraspClosingVelocityParameter,
+    HasLiftCruiseLinearVelocityParameter,
+    HasObjectFrictionParameter,
+    HasGraspDetectionThresholdParameter,
+    HasTolerateFingerStallParameter,
+    HasFingerStallMinimumTimeParameter,
 ):
     """
     Let the robot take hold of an object: reach onto a grasp and close on it.
@@ -216,11 +259,29 @@ class GraspingAction(
     stay where it is -- a handle being pulled, say.
     """
 
-    tolerate_grasp_stall: bool = False
-    """
-    Whether the CLOSE motion's completion also tolerates a stalled grasp (see
-    :attr:`~giskardpy.motion_statechart.tasks.gripper.MoveFingers.tolerate_stall`).
-    """
+    @classproperty
+    def causal_relations(cls) -> list[CausalRelation]:
+        """
+        :return: That where the fingers close on the grasped object, its mass, the
+            elasticity of its material, the sliding friction of its surface and
+            :attr:`max_grasp_closing_velocity` each decide whether the fingers hold the
+            object, and that the mass density of its material decides its mass.
+        """
+        grasp = variable(cls, [])
+        graspable = grasp.grasp_candidate.graspable
+        held = GraspOutcome.OBJECT_HELD
+        causes = partial(
+            CausalRelation.between,
+            class_diagram=ClassDiagram(classes=[cls, GraspCandidate, IsGraspable]),
+        )
+        return [
+            causes(cause=graspable.mass, effect=held),
+            causes(cause=graspable.mass_density, effect=graspable.mass),
+            causes(cause=grasp.grasp_candidate.grasp_pose, effect=held),
+            causes(cause=graspable.material_elasticity, effect=held),
+            causes(cause=graspable.root.sliding_friction, effect=held),
+            causes(cause=grasp.max_grasp_closing_velocity, effect=held),
+        ]
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
@@ -232,29 +293,30 @@ class GraspingAction(
     def create_steps(self) -> list[StatechartNode]:
         return [
             ReachAction(
-                grasp=self.grasp,
+                grasp_candidate=self.grasp_candidate,
                 arm=self.arm,
                 approach_clearance=self.approach_clearance,
                 retreat_distance=self.retreat_distance,
-                pre_approach_linear_velocity=self.pre_approach_linear_velocity,
-                final_approach_linear_velocity=self.final_approach_linear_velocity,
+                pre_approach_cruise_linear_velocity=self.pre_approach_cruise_linear_velocity,
+                final_approach_cruise_linear_velocity=self.final_approach_cruise_linear_velocity,
                 open_gripper_at_pre_pose=True,
                 position_threshold=self.position_threshold,
                 orientation_threshold=self.orientation_threshold,
                 grasp_detection_threshold=self.grasp_detection_threshold,
             ),
             self.closing_step(
-                self.gripper_goal_type.create_gripper_goal(
+                closing_goal=self.gripper_goal_type.create_gripper_goal(
                     configuration=self.arm.end_effector.default_configuration(
-                        GripperState.CLOSE, finger_velocity=self.grasp_closing_velocity
+                        state_type=GripperState.CLOSE,
+                        finger_velocity=self.max_grasp_closing_velocity,
                     ),
-                    stall_minimum_time=self.grasp_stall_minimum_time,
-                    tolerate_stall=self.tolerate_grasp_stall,
+                    finger_stall_minimum_time=self.finger_stall_minimum_time,
+                    tolerate_finger_stall=self.tolerate_finger_stall,
                 )
             ),
         ]
 
-    def closing_step(self, closing_goal: StatechartNode) -> Parallel:
+    def closing_step(self, *, closing_goal: StatechartNode) -> Parallel:
         """
         :param closing_goal: A new node closing the gripper on the object.
         :return: A new step running `closing_goal` while the gripper is kept at the
@@ -264,10 +326,12 @@ class GraspingAction(
             nodes=[
                 closing_goal,
                 self.tool_center_point_goal(
-                    self.grasp_pose_sequence(
-                        self.grasp.grasp_pose, self.arm.end_effector, self.grasp
+                    target=self.grasp_pose_sequence(
+                        reference_T_grasp=self.grasp_candidate.grasp_pose,
+                        end_effector=self.arm.end_effector,
+                        grasp_candidate=self.grasp_candidate,
                     ).grasp,
-                    self.arm,
+                    arm=self.arm,
                 ),
             ]
         )
@@ -310,9 +374,8 @@ class FixateObjectAction(ParallelAction):
         return [
             CartesianPose(
                 name="Keep the gripper in place",
-                root_link=self.world.root,
-                tip_link=tool_frame,
-                goal_pose=Pose(reference_frame=tool_frame),
+                kinematic_chain=KinematicChain(root=self.world.root, tip=tool_frame),
+                goal_pose=Pose3Dimensional(reference_frame=tool_frame),
                 # Holding on has to matter more than keeping clear of what is held.
                 weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
             )

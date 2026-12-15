@@ -6,10 +6,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from krrood.ormatic.data_access_objects.helper import to_dao
+from krrood.ormatic.data_access_objects.alternative_mappings import ExceptionMapping
+from krrood.ormatic.data_access_objects.helper import (
+    get_data_access_object_class,
+    to_dao,
+)
 
 from ..dataset.chained_exceptions import ExceptionWithOwnField
-from ..dataset.ormatic_interface import ExceptionMappingDAO, ExceptionWithOwnFieldDAO
 
 
 # %% fixtures
@@ -36,6 +39,8 @@ def reloaded_exception(
     """
     The chained exception after a round trip through the database.
     """
+    from ..dataset.ormatic_interface import ExceptionWithOwnFieldDAO
+
     session.add(to_dao(chained_exception))
     session.commit()
     session.expunge_all()
@@ -89,6 +94,9 @@ def test_cause_of_plain_cause_survives_round_trip(
 def test_every_exception_is_a_row(
     chained_exception: ExceptionWithOwnField, session, database
 ):
+    """
+    Storing an exception stores its context and its chain of causes too, one row each.
+    """
     session.add(to_dao(chained_exception))
     session.commit()
     chain = [
@@ -97,4 +105,5 @@ def test_every_exception_is_a_row(
         chained_exception.__cause__,
         chained_exception.__cause__.__cause__,
     ]
-    assert len(session.scalars(select(ExceptionMappingDAO)).all()) == len(chain)
+    exception_table = get_data_access_object_class(ExceptionMapping.original_class())
+    assert len(session.scalars(select(exception_table)).all()) == len(chain)

@@ -1,7 +1,12 @@
+"""
+Tests of the guard that stops a rule from concluding on an unfamiliar instance.
+"""
+
+from __future__ import annotations
+
 import numpy as np
 import pytest
 
-import semantic_digital_twin.orm.ormatic_interface  # type: ignore  # noqa: F401
 from krrood.entity_query_language.core.base_expressions import SymbolicExpression
 from krrood.entity_query_language.factories import deduced_variable, variable
 from krrood.entity_query_language.predicate import HasType
@@ -29,7 +34,7 @@ def confidence_model():
         Cup(root=Body(inertial=Inertial(mass=float(mass))))
         for mass in np.random.normal(0.25, 0.03, 40)
     ]
-    return ConfidenceModel.fit_from_instances(cups)
+    return ConfidenceModel.fit_from_instances(instances=cups)
 
 
 def _concluding_rule_for(cup: Cup) -> SymbolicExpression:
