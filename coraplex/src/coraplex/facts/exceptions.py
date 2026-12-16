@@ -59,3 +59,24 @@ class EndEffectorHasNoFingers(DataclassException):
 
     def suggest_correction(self) -> str:
         return "Judge holding for this end effector with another HoldingReasoning."
+
+
+@dataclass(kw_only=True)
+class EndEffectorHasNoTwoFingers(DataclassException):
+    """
+    Raised when holding is judged by how far apart two fingertips stand, for an end
+    effector that does not close two fingers on what it holds.
+    """
+
+    end_effector: EndEffector
+    """
+    The end effector without two fingers.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.end_effector.name} does not close two fingertips on what it holds."
+        )
+
+    def suggest_correction(self) -> str:
+        return "Judge holding for this end effector with another HoldingReasoning."

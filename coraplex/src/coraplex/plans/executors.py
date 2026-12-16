@@ -31,7 +31,7 @@ from coraplex.plans.failures import (
 from coraplex.plans.plan_transformation import PlanRewriting, PlanTransformation
 from coraplex.plans.underspecified import UnderspecifiedChildChooser
 from coraplex.robot_plans.actions.base import Action
-from coraplex.facts.holding import ContactOnEveryFinger
+from coraplex.facts.holding import ContactOnEveryFinger, FingertipsAtBodyWidth
 from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
@@ -559,6 +559,56 @@ class SimulatedPlanExecutor(PlanExecutor, StatechartExecutor, ABC):
 
 
 @dataclass(kw_only=True)
+class FingertipJudgingPlanExecutor(PlanExecutor, ABC):
+    """
+    Executes plans whose grippers stop on what they close on, so where the fingertips
+    stop tells a hold from a miss.
+
+    Unless one is given, a :class:`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`
+    is put first in :attr:`plan_adaptations` that squeezes by the
+    :attr:`~semantic_digital_twin.robots.robot_part_mixins.HasTwoFingers.squeeze` of the
+    robot's two-finger grippers, and holding is judged by
+    :class:`~coraplex.facts.holding.FingertipsAtBodyWidth`.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Extends :meth:`PlanExecutor.__post_init__` by putting a
+        :class:`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`
+        first in :attr:`plan_adaptations`, unless one is there.
+        """
+        if not any(
+            isinstance(adaptation, CloseFingersToObjectWidth)
+            for adaptation in self.plan_adaptations
+        ):
+            self.plan_adaptations = [
+                CloseFingersToObjectWidth(squeeze=self._squeeze_of_the_grippers()),
+                *self.plan_adaptations,
+            ]
+        super().__post_init__()
+
+    def default_context_extensions(self) -> list[ContextExtension]:
+        """
+        Differs from :meth:`PlanExecutor.default_context_extensions` in also judging
+        holding by :class:`~coraplex.facts.holding.FingertipsAtBodyWidth`.
+        """
+        return [*super().default_context_extensions(), FingertipsAtBodyWidth()]
+
+    def _squeeze_of_the_grippers(self) -> float:
+        """
+        :return: The squeeze the two-finger grippers of the robot in :attr:`context`
+            name, or the default one where it has none.
+        """
+        robot = self.context.require_extension(extension_type=RobotAccess).robot
+        [squeeze] = {
+            arm.end_effector.squeeze
+            for arm in robot.all_arms
+            if isinstance(arm.end_effector, HasTwoFingers)
+        } or {HasTwoFingers.squeeze}
+        return squeeze
+
+
+@dataclass(kw_only=True)
 class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     """
     Ticks the plan's statechart in a world whose state follows every command exactly,
@@ -586,7 +636,9 @@ class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
 
 
 @dataclass(kw_only=True)
-class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
+class PhysicallySimulatedPlanExecutor(
+    FingertipJudgingPlanExecutor, SimulatedPlanExecutor
+):
     """
     Ticks the plan's statechart against a physically simulated world, whose servos take
     every command as their set point while the physics advances one control period
@@ -616,44 +668,18 @@ class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     )
     """
     The plan transformations adapting every plan to being performed in physics.
-
-    Unless one is given, a :class:`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`
-    is put first that squeezes by the
-    :attr:`~semantic_digital_twin.robots.robot_part_mixins.HasTwoFingers.squeeze` of the
-    robot's two-finger grippers.
     """
 
     def __post_init__(self) -> None:
         self.pacer = SteppedSimulationPacer(simulation=self.simulation)
-        if not any(
-            isinstance(adaptation, CloseFingersToObjectWidth)
-            for adaptation in self.plan_adaptations
-        ):
-            self.plan_adaptations = [
-                CloseFingersToObjectWidth(squeeze=self._squeeze_of_the_grippers()),
-                *self.plan_adaptations,
-            ]
         super().__post_init__()
-
-    def _squeeze_of_the_grippers(self) -> float:
-        """
-        :return: The squeeze the two-finger grippers of the robot in :attr:`context`
-            name, or the default one where it has none.
-        """
-        robot = self.context.require_extension(extension_type=RobotAccess).robot
-        [squeeze] = {
-            arm.end_effector.squeeze
-            for arm in robot.all_arms
-            if isinstance(arm.end_effector, HasTwoFingers)
-        } or {HasTwoFingers.squeeze}
-        return squeeze
 
     def create_qp_controller_config(self) -> QPControllerConfig:
         return QPControllerConfig.create_with_physical_simulation_defaults()
 
 
 @dataclass(kw_only=True)
-class RealRobotPlanExecutor(PlanExecutor):
+class RealRobotPlanExecutor(FingertipJudgingPlanExecutor):
     """
     Sends the plan's statechart to Giskard, grounding every underspecified action
     Giskard reaches against the world as it is then.
@@ -671,7 +697,6 @@ class RealRobotPlanExecutor(PlanExecutor):
         default_factory=lambda: [
             DrivePR2GrippersThroughTheirActionServers(),
             DriveRobotiqGrippersThroughTheirActionServers(),
-            CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
             WatchThatTheGraspHoldsItsObject(),
         ],

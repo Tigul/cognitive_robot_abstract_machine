@@ -44,6 +44,7 @@ from coraplex.facts.exceptions import HoldingNeedsAContext
 from coraplex.facts.holding import ContactOnEveryFinger, Holding
 from coraplex.facts.supported import Supported
 from cramph.composites import Parallel, Sequence
+from cramph.context import StatechartContext
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
 from cramph.world_modification_nodes import MoveBranch
@@ -227,7 +228,7 @@ def test_a_grasp_that_closes_on_the_milk_holds_it(pr2_apartment_context):
 
     holding = Holding(end_effector=arm.end_effector, body=milk.root)
 
-    assert ContactOnEveryFinger().is_holding(fact=holding)
+    assert ContactOnEveryFinger().is_holding(fact=holding, world=world)
 
 
 @pytest.mark.parametrize(
@@ -252,7 +253,7 @@ def test_a_grasp_that_closes_beside_the_milk_does_not_hold_it(
 
     holding = Holding(end_effector=arm.end_effector, body=milk.root)
 
-    assert not ContactOnEveryFinger().is_holding(fact=holding)
+    assert not ContactOnEveryFinger().is_holding(fact=holding, world=world)
 
 
 def test_holding_is_only_decided_in_a_context(pr2_apartment_context):
@@ -359,7 +360,7 @@ def test_putting_the_milk_back_meets_the_contracts_of_the_pick_up_and_the_place(
     run_plan(plan, [*extensions, ContractChecking()])
 
     assert not ContactOnEveryFinger().is_holding(
-        fact=Holding(end_effector=arm.end_effector, body=milk.root)
+        fact=Holding(end_effector=arm.end_effector, body=milk.root), world=world
     )
 
 
@@ -510,7 +511,11 @@ def test_a_hand_away_from_the_milk_is_seen_not_to_hold_it(pr2_apartment_context)
     )
     holding = Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
 
-    [seen] = holding.build_observation(world=world).evaluate()
+    [seen] = holding.build_observation(
+        context=StatechartContext.with_extensions(
+            world=world, extensions=[*extensions, ContactOnEveryFinger()]
+        )
+    ).evaluate()
 
     assert seen == ObservationStateValue.FALSE
 
@@ -534,7 +539,11 @@ def test_geometry_alone_cannot_tell_that_a_closed_hand_holds_the_milk(
     )
     holding = Holding(end_effector=arm.end_effector, body=milk.root)
 
-    [seen] = holding.build_observation(world=world).evaluate()
+    [seen] = holding.build_observation(
+        context=StatechartContext.with_extensions(
+            world=world, extensions=[*extensions, ContactOnEveryFinger()]
+        )
+    ).evaluate()
 
     assert seen == ObservationStateValue.UNKNOWN
 

@@ -188,9 +188,8 @@ class HasContract(Action, ABC):
     An action that states what must hold before it starts, what it keeps true while it
     runs, and what it changes.
 
-    The contract is read from the action's parameters only, so every candidate of a
-    statement has one. Only where the context holds a :class:`ContractChecking` is more
-    than the facts kept true checked.
+    The contract is read from the action's parameters only. Only where the context holds
+    a :class:`ContractChecking` is more than the facts kept true checked.
     """
 
     contract_edits: list[ContractEdit] = field(
@@ -413,7 +412,10 @@ class FactStaysTrue(FailsOnObservingFalse, EndedByOwner, MotionStatechartNode):
     """
 
     def build_artifacts(self) -> NodeArtifacts:
-        seen = self.fact.build_observation(world=self.context.world)
+        """
+        :return: Artifacts observing true unless :attr:`fact` is seen false.
+        """
+        seen = self.fact.build_observation(context=self.context)
         return NodeArtifacts(
             observation=sm.if_greater(
                 seen,

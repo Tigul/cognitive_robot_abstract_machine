@@ -10,7 +10,6 @@ from dataclasses import dataclass
 import krrood.symbolic_math.symbolic_math as sm
 from cramph.context import StatechartContext
 from krrood.entity_query_language.predicate import Predicate
-from semantic_digital_twin.world import World
 
 # %% facts
 
@@ -41,9 +40,9 @@ class ObservableFact(Fact, ABC):
     """
 
     @abstractmethod
-    def build_observation(self, *, world: World) -> sm.Scalar:
+    def build_observation(self, *, context: StatechartContext) -> sm.Scalar:
         """
-        :param world: The world whose state the observation reads.
+        :param context: The context of the statechart the observation is read in.
         :return: A trinary expression that is true only where the fact is true, false
             only where it is false, and unknown where the state alone cannot tell.
         """
