@@ -7,8 +7,8 @@ Plan
 Done
 - Interpretation + Agreement; Hear / HearOnTopic / HearScriptedUtterances; NothingHeard / NothingUnderstood.
 - AbstractRobot.speech_recognition_topic (Tiago: /humans/voices/anonymous_speaker/speech).
-- Say + SayInLog; SpeechRecognition / TextToSpeech descriptions (scripted, log).
-- AskAction[ContentT] (Say then Hear; descriptions set by ConfigurationTransformation). Tests, krrood check, ORM, round trips green.
+- Say + SayInLog; Say.from_robot / Hear.from_robot (HearOnTopic reads robot.speech_recognition_topic).
+- AskAction[ContentT] (Say then Hear; say_type / hear_type set by ConfigurationTransformation). Tests, krrood check, ORM, round trips green.
 
 Next
 - Decide with the user: WhichQuestion (EQL candidates, spoken names) or the robot-specific subclasses.
