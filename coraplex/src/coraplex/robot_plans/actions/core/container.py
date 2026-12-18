@@ -14,6 +14,8 @@ from krrood.entity_query_language.factories import (
     variable,
 )
 from krrood.entity_query_language.query.match import Match
+from coraplex.facts.opened import Opened
+from coraplex.plans.contracts import BecomesFalse, BecomesTrue, Contract, HasContract
 from coraplex.querying.grasp_closeness import GraspsByCloseness
 from coraplex.robot_plans.actions.base import SequentialAction
 from cramph.node import StatechartNode
@@ -48,6 +50,7 @@ from semantic_digital_twin.world_description.connections import ActiveConnection
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class MovesContainerByItsHandle(
+    HasContract,
     MovesToolCenterPoint,
     OperatesGripper,
     SequentialAction,
@@ -106,6 +109,13 @@ class MovesContainerByItsHandle(
         return self.grasp_candidate.graspable.root.get_first_parent_connection_of_type(
             connection_type=ActiveConnection1DOF
         )
+
+    @property
+    def opened(self) -> Opened:
+        """
+        :return: The fact that :attr:`mechanism` is opened.
+        """
+        return Opened(mechanism=self.mechanism)
 
     def back_off_pose(
         self, *, grasp_pose: Pose3Dimensional, end_effector: EndEffector
@@ -169,6 +179,10 @@ class OpenAction(MovesContainerByItsHandle):
     Opens a container like object, driving its mechanism to its upper limit.
     """
 
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(effects=[BecomesTrue(fact=self.opened)])
+
     def _create_mechanism_goal(self) -> MotionStatechartNode:
         return ArticulateGraspedMechanism(
             tip_link=self.arm.end_effector.tool_frame,
@@ -188,6 +202,10 @@ class CloseAction(MovesContainerByItsHandle):
     The joint position, in meters or radians, the container's mechanism is driven to, or
     its lower limit if that lies above.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(effects=[BecomesFalse(fact=self.opened)])
 
     def _create_mechanism_goal(self) -> MotionStatechartNode:
         return ArticulateGraspedMechanism(
