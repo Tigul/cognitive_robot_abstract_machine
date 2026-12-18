@@ -126,25 +126,36 @@ class ContractEdit(ABC):
 @dataclass(kw_only=True)
 class RemoveEffect(ContractEdit):
     """
-    Drops an effect from the contract, so it is no longer checked.
+    Drops the effects of one kind on one kind of fact from the contract, so they are no
+    longer checked, whichever object the action works on.
     """
 
-    effect: Effect
+    effect_type: type[Effect]
     """
-    The effect to drop, equal to one the contract states.
+    The kind of change whose effects are dropped.
+    """
+
+    fact_type: type[Fact]
+    """
+    The kind of fact whose effects are dropped.
     """
 
     def edit_contract(self, *, contract: Contract) -> Contract:
         """
-        :raises EffectNotInContract: If `contract` states no effect equal to
-            :attr:`effect`.
+        :raises EffectNotInContract: If `contract` states no effect of
+            :attr:`effect_type` on a fact of :attr:`fact_type`.
         """
-        if self.effect not in contract.effects:
-            raise EffectNotInContract(effect=self.effect, contract=contract)
-        return replace(
-            contract,
-            effects=[effect for effect in contract.effects if effect != self.effect],
-        )
+        kept = [
+            effect
+            for effect in contract.effects
+            if not (
+                isinstance(effect, self.effect_type)
+                and isinstance(effect.fact, self.fact_type)
+            )
+        ]
+        if len(kept) == len(contract.effects):
+            raise EffectNotInContract(edit=self, contract=contract)
+        return replace(contract, effects=kept)
 
 
 @dataclass(kw_only=True)

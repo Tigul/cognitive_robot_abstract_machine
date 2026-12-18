@@ -707,11 +707,11 @@ def test_a_tool_action_needs_its_tool_held_when_it_starts(pr2_apartment_context)
 # %% editing the contract of one action
 
 
-def leaving_unsupported(*, milk: Milk) -> RemoveEffect:
+def leaving_unsupported() -> RemoveEffect:
     """
-    :return: The edit dropping the effect of a place that the milk ends up supported.
+    :return: The edit dropping the effect of a place that its object ends up supported.
     """
-    return RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+    return RemoveEffect(effect_type=BecomesTrue, fact_type=Supported)
 
 
 def test_a_place_without_its_support_effect_succeeds_in_the_air(
@@ -728,7 +728,7 @@ def test_a_place_without_its_support_effect_succeeds_in_the_air(
         world=world,
         grasp=grasp,
         then=placing_in_the_air(
-            robot=robot, milk=milk, contract_edits=[leaving_unsupported(milk=milk)]
+            robot=robot, milk=milk, contract_edits=[leaving_unsupported()]
         ),
     )
 
@@ -739,18 +739,18 @@ def test_a_place_without_its_support_effect_succeeds_in_the_air(
 
 def test_removing_an_effect_the_contract_does_not_state_raises(pr2_apartment_context):
     """
-    An effect to remove has to be named exactly as the action states it, so a typo
-    cannot leave the contract unchanged unnoticed.
+    An effect to remove has to be one the action states, so a typo cannot leave the
+    contract unchanged unnoticed.
     """
     world, robot, _ = pr2_apartment_context
     milk, _ = milk_and_its_grasp(world=world)
-    not_stated = RemoveEffect(effect=BecomesFalse(fact=Supported(body=milk.root)))
+    not_stated = RemoveEffect(effect_type=BecomesFalse, fact_type=Supported)
     place = placing_in_the_air(robot=robot, milk=milk, contract_edits=[not_stated])
 
     with pytest.raises(EffectNotInContract) as raised:
         _ = place.contract
 
-    assert raised.value.effect == not_stated.effect
+    assert raised.value.edit == not_stated
 
 
 def test_an_added_effect_is_checked(pr2_apartment_context):
@@ -806,20 +806,26 @@ def test_an_action_tried_in_a_copy_of_the_world_keeps_its_contract_edits(
 ):
     """
     A trial builds the action anew from its parameters onto a copy of the world, so the
-    edits arrive referring to the copy.
+    edits apply to the facts about the copy.
     """
     world, robot, _ = pr2_apartment_context
     milk, _ = milk_and_its_grasp(world=world)
     place = placing_in_the_air(
-        robot=robot, milk=milk, contract_edits=[leaving_unsupported(milk=milk)]
+        robot=robot, milk=milk, contract_edits=[leaving_unsupported()]
     )
     copied_world = deepcopy(world)
 
-    [edit] = place.rebound_to(world=copied_world).contract_edits
+    rebound = place.rebound_to(world=copied_world)
 
-    assert edit.effect.fact.body is copied_world.get_kinematic_structure_entity_by_id(
-        entity_id=milk.root.id
-    )
+    assert rebound.contract_edits == [leaving_unsupported()]
+    assert [effect.fact for effect in rebound.contract.effects] == [
+        Holding(
+            end_effector=rebound.arm.end_effector,
+            body=copied_world.get_kinematic_structure_entity_by_id(
+                entity_id=milk.root.id
+            ),
+        )
+    ]
 
 
 def test_an_action_is_sent_with_its_contract_edits(pr2_apartment_context):
@@ -830,7 +836,7 @@ def test_an_action_is_sent_with_its_contract_edits(pr2_apartment_context):
     world, robot, extensions = pr2_apartment_context
     milk, _ = milk_and_its_grasp(world=world)
     place = placing_in_the_air(
-        robot=robot, milk=milk, contract_edits=[leaving_unsupported(milk=milk)]
+        robot=robot, milk=milk, contract_edits=[leaving_unsupported()]
     )
     executor = simulated_executor(extensions)
 
@@ -839,7 +845,7 @@ def test_an_action_is_sent_with_its_contract_edits(pr2_apartment_context):
     ).received
 
     assert received.get_node_by_index(index=place.index).contract_edits == [
-        leaving_unsupported(milk=milk)
+        leaving_unsupported()
     ]
 
 
@@ -856,14 +862,37 @@ def test_a_place_statement_hands_its_contract_edits_to_every_candidate(
         arm=robot.right_arm,
         graspable=milk,
         goal_pose=variable_from([moved_pose(pose=milk.root.global_pose, along_z=0.2)]),
-        contract_edits=[leaving_unsupported(milk=milk)],
+        contract_edits=[leaving_unsupported()],
     )
     plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
 
     run_plan(plan, [*extensions, ContractChecking()])
 
     [placed] = [node for node in plan.descendants if isinstance(node, PlaceAction)]
-    assert placed.contract_edits == [leaving_unsupported(milk=milk)]
+    assert placed.contract_edits == [leaving_unsupported()]
+
+
+def test_a_place_of_an_open_object_drops_the_support_of_the_object_it_places(
+    pr2_apartment_context,
+):
+    """
+    An edit names the effect by its kind, so a statement whose object is open drops the
+    support effect of whichever object a candidate has.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    place = a(PlaceAction)(
+        arm=robot.right_arm,
+        graspable=variable_from([milk]),
+        goal_pose=variable_from([moved_pose(pose=milk.root.global_pose, along_z=0.2)]),
+        contract_edits=[leaving_unsupported()],
+    )
+    plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
+
+    run_plan(plan, [*extensions, ContractChecking()])
+
+    [placed] = [node for node in plan.descendants if isinstance(node, PlaceAction)]
+    assert placed.graspable is milk
 
 
 def test_no_model_describes_the_contract_edits_of_a_statement(pr2_apartment_context):
