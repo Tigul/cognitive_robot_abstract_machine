@@ -9,13 +9,12 @@ from dataclasses import dataclass
 
 import krrood.symbolic_math.symbolic_math as sm
 from cramph.context import StatechartContext
-from krrood.entity_query_language.predicate import Predicate
 
 # %% facts
 
 
 @dataclass(kw_only=True, eq=False)
-class Fact(Predicate, ABC):
+class Fact(ABC):
     """
     A statement about the world that the contract of an action can name.
 
@@ -23,13 +22,12 @@ class Fact(Predicate, ABC):
     concrete fact is declared with ``@dataclass(kw_only=True, unsafe_hash=True)``.
     """
 
+    @abstractmethod
     def is_true(self, *, context: StatechartContext) -> bool:
         """
         :param context: The context of the statechart the fact is checked in.
-        :return: Whether the fact is true as `context` judges it, which by default is the
-            fact's own evaluation.
+        :return: Whether the fact is true as `context` judges it.
         """
-        return self()
 
 
 @dataclass(kw_only=True, eq=False)

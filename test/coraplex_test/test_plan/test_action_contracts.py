@@ -40,12 +40,12 @@ from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpActi
 from coraplex.robot_plans.actions.core.placing import PlaceAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.contracts import UsesHeldTool
-from coraplex.facts.exceptions import HoldingNeedsAContext
 from coraplex.facts.holding import ContactOnEveryFinger, Holding
 from coraplex.facts.supported import Supported
 from cramph.composites import Parallel, Sequence
-from cramph.context import StatechartContext
+from cramph.context import MissingContextExtensionError, StatechartContext
 from cramph.data_types import ObservationStateValue
+from cramph.exceptions import MissingContextExtensionError
 from cramph.node import StatechartNode
 from cramph.world_modification_nodes import MoveBranch
 from krrood.entity_query_language.factories import a, variable_from
@@ -124,6 +124,13 @@ def milk_and_its_grasp(*, world) -> tuple[Milk, GraspCandidate]:
     """
     milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     return milk, milk.grasp_candidates()[0]
+
+
+def context_of(*, world) -> StatechartContext:
+    """
+    :return: A context for `world` that gives no extension.
+    """
+    return StatechartContext.with_extensions(world=world, extensions=[])
 
 
 def in_front_of_the_counter(*, robot, world, action: StatechartNode) -> Sequence:
@@ -256,17 +263,17 @@ def test_a_grasp_that_closes_beside_the_milk_does_not_hold_it(
     assert not ContactOnEveryFinger().is_holding(fact=holding, world=world)
 
 
-def test_holding_is_only_decided_in_a_context(pr2_apartment_context):
+def test_holding_is_only_decided_with_evidence_of_holding(pr2_apartment_context):
     """
-    Which evidence of holding counts depends on the executor, so a fact evaluated
-    without a context refuses to decide.
+    Which evidence of holding counts depends on the executor, so a context that gives
+    none refuses to decide.
     """
     world, robot, _ = pr2_apartment_context
     milk, _ = milk_and_its_grasp(world=world)
     holding = Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
 
-    with pytest.raises(HoldingNeedsAContext):
-        holding()
+    with pytest.raises(MissingContextExtensionError):
+        holding.is_true(context=context_of(world=world))
 
 
 # %% resting on something
@@ -279,7 +286,7 @@ def test_the_milk_on_the_counter_is_supported(pr2_apartment_context):
     world, _, _ = pr2_apartment_context
     milk, _ = milk_and_its_grasp(world=world)
 
-    assert Supported(body=milk.root)()
+    assert Supported(body=milk.root).is_true(context=context_of(world=world))
 
 
 def test_the_milk_picked_up_is_not_supported(pr2_apartment_context):
@@ -298,7 +305,7 @@ def test_the_milk_picked_up_is_not_supported(pr2_apartment_context):
         extensions,
     )
 
-    assert not Supported(body=milk.root)()
+    assert not Supported(body=milk.root).is_true(context=context_of(world=world))
 
 
 # %% checking contracts while a plan runs
@@ -734,7 +741,7 @@ def test_a_place_without_its_support_effect_succeeds_in_the_air(
 
     run_plan(plan, [*extensions, ContractChecking()])
 
-    assert not Supported(body=milk.root)()
+    assert not Supported(body=milk.root).is_true(context=context_of(world=world))
 
 
 def test_removing_an_effect_the_contract_does_not_state_raises(pr2_apartment_context):

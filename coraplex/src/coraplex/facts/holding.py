@@ -13,11 +13,9 @@ from coraplex.facts.base import ObservableFact
 from coraplex.facts.exceptions import (
     EndEffectorHasNoFingers,
     EndEffectorHasNoTwoFingers,
-    HoldingNeedsAContext,
 )
 from cramph.context import ContextExtension, StatechartContext
 from giskardpy.motion_statechart.monitors.grasp_monitors import SeparationThresholds
-from krrood.entity_query_language.predicate import Triple
 from cramph.data_types import ObservationStateValue
 from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.reasoning.predicates import InContactWith
@@ -33,7 +31,7 @@ from semantic_digital_twin.world_description.world_entity import Body
 
 
 @dataclass(kw_only=True, unsafe_hash=True)
-class Holding(ObservableFact, Triple[EndEffector, Body]):
+class Holding(ObservableFact):
     """
     Whether an end effector holds a body, so the body moves with it.
 
@@ -51,14 +49,6 @@ class Holding(ObservableFact, Triple[EndEffector, Body]):
     """
     The body that is held.
     """
-
-    @property
-    def subject(self) -> EndEffector:
-        return self.end_effector
-
-    @property
-    def object(self) -> Body:
-        return self.body
 
     def is_true(self, *, context: StatechartContext) -> bool:
         """
@@ -121,13 +111,6 @@ class Holding(ObservableFact, Triple[EndEffector, Body]):
             sm.Scalar.const_false(),
             sm.Scalar.const_trinary_unknown(),
         )
-
-    def __call__(self) -> bool:
-        """
-        :raises HoldingNeedsAContext: Always, since the evidence depends on the
-            executor; see :meth:`is_true`.
-        """
-        raise HoldingNeedsAContext(fact=self)
 
 
 # %% judging it
