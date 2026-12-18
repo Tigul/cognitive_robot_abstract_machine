@@ -48,7 +48,7 @@ from cramph.data_types import ObservationStateValue
 from cramph.exceptions import MissingContextExtensionError
 from cramph.node import StatechartNode
 from cramph.world_modification_nodes import MoveBranch
-from krrood.entity_query_language.factories import a, variable_from
+from krrood.entity_query_language.factories import a, an, variable_from
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
 from krrood.utils import recursive_subclasses
 from krrood_spatial_math.spatial_types import Pose3Dimensional
@@ -900,6 +900,35 @@ def test_a_place_of_an_open_object_drops_the_support_of_the_object_it_places(
 
     [placed] = [node for node in plan.descendants if isinstance(node, PlaceAction)]
     assert placed.graspable is milk
+
+
+def test_an_edit_stated_as_a_statement_names_the_object_its_candidate_has(
+    pr2_apartment_context,
+):
+    """
+    An edit about the object of an open statement is itself stated as a statement, so
+    the candidate gets the edit about its own object.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    open_milk = variable_from([milk])
+    staying_supported = an(AddEffect)(
+        effect=a(BecomesTrue)(fact=a(Supported)(body=open_milk.root))
+    )
+    place = a(PlaceAction)(
+        arm=robot.right_arm,
+        graspable=open_milk,
+        goal_pose=variable_from([milk.root.global_pose]),
+        contract_edits=[staying_supported],
+    )
+    plan = picking_up_then(robot=robot, world=world, grasp=grasp, then=place)
+
+    run_plan(plan, [*extensions, ContractChecking()])
+
+    [placed] = [node for node in plan.descendants if isinstance(node, PlaceAction)]
+    assert placed.contract_edits == [
+        AddEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+    ]
 
 
 def test_no_model_describes_the_contract_edits_of_a_statement(pr2_apartment_context):
