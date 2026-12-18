@@ -8,7 +8,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import krrood.symbolic_math.symbolic_math as sm
+from coraplex.facts.exceptions import FactAboutOpenObject
 from cramph.context import StatechartContext
+from krrood.entity_query_language.core.base_expressions import SymbolicExpression
 
 # %% facts
 
@@ -21,6 +23,14 @@ class Fact(ABC):
     Two facts of the same type with equal fields are the same statement, so every
     concrete fact is declared with ``@dataclass(kw_only=True, unsafe_hash=True)``.
     """
+
+    def __post_init__(self) -> None:
+        """
+        :raises FactAboutOpenObject: If a field is a symbolic expression.
+        """
+        for field_name, value in vars(self).items():
+            if isinstance(value, SymbolicExpression):
+                raise FactAboutOpenObject(fact_type=type(self), field_name=field_name)
 
     @abstractmethod
     def is_true(self, *, context: StatechartContext) -> bool:

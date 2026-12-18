@@ -12,7 +12,7 @@ from typing_extensions import TYPE_CHECKING
 from krrood.exceptions import DataclassException
 
 if TYPE_CHECKING:
-    from coraplex.plans.contracts import Contract, RemoveEffect
+    from coraplex.plans.contracts import Contract, Effect
 
 # %% editing contracts
 
@@ -20,12 +20,12 @@ if TYPE_CHECKING:
 @dataclass(kw_only=True)
 class EffectNotInContract(DataclassException):
     """
-    Raised when effects are removed from a contract that states none of that kind.
+    Raised when an effect is removed from a contract that does not state it.
     """
 
-    edit: RemoveEffect
+    effect: Effect
     """
-    The edit that found nothing to remove.
+    The effect that was to be removed.
     """
 
     contract: Contract
@@ -35,12 +35,12 @@ class EffectNotInContract(DataclassException):
 
     def error_message(self) -> str:
         return (
-            f"The contract states no {self.edit.effect_type.__name__} effect on a "
-            f"{self.edit.fact_type.__name__}, only {self.contract.effects}."
+            f"The contract states no effect {self.effect}, only "
+            f"{self.contract.effects}."
         )
 
     def suggest_correction(self) -> str:
         return (
-            "Name the kind of change and the kind of fact of an effect the action "
-            "states."
+            "Name the effect exactly as the action states it, with the same kind of "
+            "change and an equal fact."
         )

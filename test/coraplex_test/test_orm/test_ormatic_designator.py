@@ -212,7 +212,9 @@ def test_an_action_is_read_back_with_its_contract_edits(
         arm=robot_view.right_arm,
         graspable=milk,
         goal_pose=milk.root.global_pose,
-        contract_edits=[RemoveEffect(effect_type=BecomesTrue, fact_type=Supported)],
+        contract_edits=[
+            RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+        ],
     )
 
     recreated_place = _stored_and_loaded(coraplex_testing_session, place)

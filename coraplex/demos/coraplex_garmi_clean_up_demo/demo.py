@@ -613,7 +613,7 @@ class GarmiCleanUpDemonstration(RobotDemonstration):
                 # The hand lets go just above the bottom plate, see MILK_IN_DRAWER, and
                 # only a robot whose milk can fall sees it land.
                 contract_edits=[
-                    RemoveEffect(effect_type=BecomesTrue, fact_type=Supported)
+                    RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
                 ],
             ),
             MoveBranch(branch_root=milk.root, new_parent=storage_drawer),
