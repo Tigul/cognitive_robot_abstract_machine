@@ -4,9 +4,10 @@
 ## Done
 - Merged cram2/main; `Holding` judged by fingertips in physical and real runs (committed `0b7e62c37d`, not pushed).
 - Edits about an open object are stated as statements (`an(AddEffect)(...)`); a plain fact on a symbolic body raises `FactAboutOpenObject`; `RemoveEffect(effect=...)` as before (committed `6b6714a58a`, not pushed).
+- `OpenAction`/`CloseAction` have effects on the new fact `Opened(mechanism, opened_fraction=0.25)` (committed `171bdb77ed`, not pushed); composites stay without a contract for now.
 - Facts are plain dataclasses, not krrood predicates; judged by `is_true(context=...)` (committed `2bab196150`, not pushed).
 - Decided: real robot squeezes by the end effector's squeeze; lost hold fails as `FactBecameFalse`; `GraspOutcome.OBJECT_HELD` derives from the `Holding` effect (neither implemented yet).
 
 ## Next
-- Contracts for the other ~26 actions; the `robot` field; where `Fact` and `Holding` live.
+- Effects for the rest, group by group (navigation `RobotAt`, robot-state actions after the `robot` field, Carry/Fixate preconditions); the `robot` field; where `Fact` and `Holding` live.
 - Before the draft: reopen Holding (MuJoCo check, width error on handles, fingertip-midpoint test, FactBecameFalse and OBJECT_HELD), update the artifact, labels (`new-feature`, `api-break`).
