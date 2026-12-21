@@ -16,6 +16,7 @@ from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.exceptions import NoFloorBelowRobot
 from coraplex.facts.held_upright import HeldUpright
+from coraplex.facts.gripper_configured import GripperConfigured
 from coraplex.facts.robot_at import RobotAt
 from coraplex.facts.robot_posture import ArmsParked, TorsoAt
 from coraplex.plans.contracts import (
@@ -3082,3 +3083,56 @@ def test_parked_arms_are_parked_once_the_action_succeeded(
         context=StatechartContext.with_extensions(world=world, extensions=extensions)
     )
     assert checking.history.timelines[parked].changes[-1].cause is action
+
+
+def test_setting_a_gripper_has_the_effect_that_it_is_in_that_configuration(
+    multiple_robot_apartment_context,
+) -> None:
+    _, robot, _ = multiple_robot_apartment_context
+    configuration = left_or_only_arm(robot).end_effector.default_configuration(
+        state_type=GripperState.CLOSE
+    )
+    action = SetGripperAction(gripper_configuration=configuration)
+
+    assert action.contract == Contract(
+        effects=[BecomesTrue(fact=GripperConfigured(configuration=configuration))]
+    )
+
+
+@pytest.mark.parametrize("state", [GripperState.OPEN, GripperState.CLOSE])
+def test_a_set_gripper_is_in_its_configuration_once_the_action_succeeded(
+    multiple_robot_apartment_context, state
+) -> None:
+    _, robot, extensions = multiple_robot_apartment_context
+    configuration = left_or_only_arm(robot).end_effector.default_configuration(
+        state_type=state
+    )
+    action = SetGripperAction(gripper_configuration=configuration)
+    checking = ContractChecking()
+
+    run_plan(action, [*extensions, checking])
+
+    [configured] = [effect.fact for effect in action.contract.effects]
+    assert checking.history.timelines[configured].changes[-1].cause is action
+
+
+def test_a_gripper_is_not_in_the_configuration_it_has_not_been_moved_to(
+    multiple_robot_apartment_context,
+) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+    context = StatechartContext.with_extensions(world=world, extensions=extensions)
+    end_effector = left_or_only_arm(robot).end_effector
+    run_plan(
+        SetGripperAction(
+            gripper_configuration=end_effector.default_configuration(
+                state_type=GripperState.OPEN
+            )
+        ),
+        extensions,
+    )
+
+    closed = GripperConfigured(
+        configuration=end_effector.default_configuration(state_type=GripperState.CLOSE)
+    )
+
+    assert not closed.is_true(context=context)

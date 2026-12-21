@@ -16,6 +16,7 @@ from krrood_spatial_math.spatial_types import Pose3Dimensional
 
 from coraplex.datastructures.enums import GraspOutcome
 from coraplex.datastructures.trajectory import PoseTrajectory
+from coraplex.facts.gripper_configured import GripperConfigured
 from coraplex.facts.robot_posture import ArmsParked, TorsoAt
 from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.robot_plans.actions.base import (
@@ -79,10 +80,22 @@ class MoveTorsoAction(HasContract, SequentialAction, HasTorsoStateParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class SetGripperAction(OperatesGripper, GoalAction, HasGripperConfigurationParameter):
+class SetGripperAction(
+    HasContract, OperatesGripper, GoalAction, HasGripperConfigurationParameter
+):
     """
     Moves a gripper to the given configuration.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[
+                BecomesTrue(
+                    fact=GripperConfigured(configuration=self.gripper_configuration)
+                )
+            ]
+        )
 
     def create_goal(self) -> StatechartNode:
         return self.gripper_goal_type.create_gripper_goal(
