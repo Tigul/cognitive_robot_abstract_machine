@@ -11,5 +11,5 @@
 - Decided: real robot squeezes by the end effector's squeeze; lost hold fails as `FactBecameFalse`; `GraspOutcome.OBJECT_HELD` derives from the `Holding` effect (neither implemented yet).
 
 ## Next
-- `FixateObjectAction` stays without a contract (no body, no world effect). Effects for the rest, group by group (robot-state actions after the `robot` field); the `robot` field; where `Fact` and `Holding` live.
+- Gripper actions and `FixateObjectAction` stay without a contract. The `robot` field is left for a later PR; where `Fact` and `Holding` live.
 - Before the draft: reopen Holding (MuJoCo check, width error on handles, fingertip-midpoint test, FactBecameFalse and OBJECT_HELD), update the artifact, labels (`new-feature`, `api-break`).
