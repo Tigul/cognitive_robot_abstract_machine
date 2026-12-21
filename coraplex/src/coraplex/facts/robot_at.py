@@ -1,0 +1,86 @@
+"""
+Whether a robot's base stands at a pose on the floor.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+import krrood.symbolic_math.symbolic_math as sm
+from coraplex.facts.base import Fact
+from coraplex.plans.context_extensions import RobotAccess
+from cramph.context import StatechartContext
+from krrood_spatial_math.cartesian_frame_3_dimensional import CartesianFrame3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
+
+# %% the fact
+
+
+@dataclass(kw_only=True, eq=False)
+class RobotAt(Fact):
+    """
+    Whether the base of the robot of the context has arrived at :attr:`base_pose`,
+    facing the way the pose's heading gives, as a drive to that pose counts it.
+
+    Two of these are equal where their poses have equal coordinates, since a pose equals
+    only itself.
+    """
+
+    base_pose: Pose2Dimensional
+    """
+    Where the base stands on the floor and which way the robot faces.
+    """
+
+    arrival_threshold: float
+    """
+    How far the base may be from :attr:`base_pose`, in meters and in radians, to count
+    as arrived.
+    """
+
+    @property
+    def _identity(
+        self,
+    ) -> tuple[tuple[float, ...], CartesianFrame3Dimensional | None, float]:
+        """
+        :return: What makes this fact the same statement as another: the coordinates and
+            frame of the pose, and the threshold.
+        """
+        return (
+            tuple(self.base_pose.to_np().tolist()),
+            self.base_pose.reference_frame,
+            self.arrival_threshold,
+        )
+
+    def __eq__(self, other: object) -> bool:
+        """
+        :return: Whether `other` is a fact of the same kind with the same pose
+            coordinates, frame and threshold.
+        """
+        return isinstance(other, RobotAt) and self._identity == other._identity
+
+    def __hash__(self) -> int:
+        """
+        :return: The hash of what makes this fact equal to another.
+        """
+        return hash(self._identity)
+
+    def is_true(self, *, context: StatechartContext) -> bool:
+        world = context.world
+        mobile_base = context.require_extension(
+            extension_type=RobotAccess
+        ).robot.mobile_base
+        facing_pose = mobile_base.pose_facing(heading=self.base_pose)
+        if facing_pose.reference_frame is None:
+            facing_pose.reference_frame = world.root
+        goal = world.transform(spatial_object=facing_pose, target_frame=world.root)
+        base = mobile_base.drive.child.global_pose
+        distance_along_floor = np.hypot(float(goal.x - base.x), float(goal.y - base.y))
+        angle_about_vertical = abs(
+            float(sm.shortest_angular_distance(from_angle=base.yaw, to_angle=goal.yaw))
+        )
+        return (
+            distance_along_floor <= self.arrival_threshold
+            and angle_about_vertical <= self.arrival_threshold
+        )
