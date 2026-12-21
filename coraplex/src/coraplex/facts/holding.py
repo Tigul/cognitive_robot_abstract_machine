@@ -14,7 +14,9 @@ from coraplex.facts.exceptions import (
     EndEffectorHasNoFingers,
     EndEffectorHasNoTwoFingers,
 )
+from coraplex.plans.contracts import FactStaysTrue
 from cramph.context import ContextExtension, StatechartContext
+from cramph.node import StatechartNode
 from giskardpy.motion_statechart.monitors.grasp_monitors import SeparationThresholds
 from cramph.data_types import ObservationStateValue
 from semantic_digital_twin.datastructures.definitions import GripperState
@@ -58,6 +60,13 @@ class Holding(ObservableFact):
         return context.require_extension(extension_type=HoldingReasoning).is_holding(
             fact=self, world=context.world
         )
+
+    def create_watcher(self, *, context: StatechartContext) -> StatechartNode:
+        """
+        Differs from :meth:`WatchableFact.create_watcher` in watching the observation
+        of :meth:`build_observation`.
+        """
+        return FactStaysTrue(fact=self)
 
     def build_observation(self, *, context: StatechartContext) -> sm.Scalar:
         """

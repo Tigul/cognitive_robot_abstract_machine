@@ -243,7 +243,10 @@ def _move_and_place(world: World) -> MoveAndPlaceAction:
     :return: A placing whose carry names the arm that picked the object up.
     """
     return MoveAndPlaceAction(
-        carry=CarryAction(navigate=_navigate(world), holding_arms=[_arm(world)]),
+        carry=CarryAction(
+            planar_goal_pose=_navigate(world).planar_goal_pose,
+            holding_arms=[_arm(world)],
+        ),
         face_and_look_at=_face_and_look_at(world),
         place=_place(world),
     )
@@ -365,7 +368,10 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
         ActionRoundTripCase(
             node_type=CarryAction,
             build_nodes=lambda world: [
-                CarryAction(navigate=_navigate(world), holding_arms=[_arm(world)])
+                CarryAction(
+            planar_goal_pose=_navigate(world).planar_goal_pose,
+            holding_arms=[_arm(world)],
+        )
             ],
         ),
         ActionRoundTripCase(

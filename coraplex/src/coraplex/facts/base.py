@@ -12,6 +12,7 @@ from typing_extensions import Self
 import krrood.symbolic_math.symbolic_math as sm
 from coraplex.facts.exceptions import FactAboutOpenObject
 from cramph.context import StatechartContext
+from cramph.node import StatechartNode
 from krrood.entity_query_language.core.base_expressions import SymbolicExpression
 
 # %% facts
@@ -52,7 +53,22 @@ class Fact(ABC):
 
 
 @dataclass(kw_only=True, eq=False)
-class ObservableFact(Fact, ABC):
+class WatchableFact(Fact, ABC):
+    """
+    A fact that a node of a statechart can watch while the statechart runs.
+    """
+
+    @abstractmethod
+    def create_watcher(self, *, context: StatechartContext) -> StatechartNode:
+        """
+        :param context: The context of the statechart the node runs in.
+        :return: A new node that observes True while this fact is not seen false and
+            fails on the tick it is.
+        """
+
+
+@dataclass(kw_only=True, eq=False)
+class ObservableFact(WatchableFact, ABC):
     """
     A fact whose truth can also be read on every tick from the state of the world, as
     the observation of a statechart node.
@@ -64,4 +80,20 @@ class ObservableFact(Fact, ABC):
         :param context: The context of the statechart the observation is read in.
         :return: A trinary expression that is true only where the fact is true, false
             only where it is false, and unknown where the state alone cannot tell.
+        """
+
+
+@dataclass(kw_only=True, eq=False)
+class EnforceableFact(WatchableFact, ABC):
+    """
+    A fact that motion can bring about and keep true, so an action can enforce it
+    instead of only watching it.
+    """
+
+    @abstractmethod
+    def build_enforcement(self, *, context: StatechartContext) -> StatechartNode:
+        """
+        :param context: The context of the statechart the node runs in.
+        :return: A new node that moves the robot until this fact is true and keeps it
+            true for as long as the node runs, observing True while it is.
         """

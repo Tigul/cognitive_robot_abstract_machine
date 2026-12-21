@@ -15,6 +15,16 @@ from typing_extensions import Generator, Iterable
 from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.exceptions import NoFloorBelowRobot
+from coraplex.facts.held_upright import HeldUpright
+from coraplex.facts.robot_at import RobotAt
+from coraplex.plans.contracts import (
+    BecomesTrue,
+    Contract,
+    ContractChecking,
+    EnforceFact,
+    MaintainFact,
+)
+from coraplex.plans.failures import PreconditionNotMet
 from coraplex.plans.plan_transformation import PlanRewriting
 from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.actions.composite.carrying import CarryAction
@@ -108,6 +118,7 @@ from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
 from semantic_digital_twin.callbacks.callback import ModelChangeCallback
+from semantic_digital_twin.exceptions import NothingHeld
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionForEndEffector,
 )
@@ -2336,6 +2347,40 @@ def cup_held_tilted(robot: AbstractRobot) -> Cup:
     :return: A cup fixed below the tool frame of the left or only gripper of `robot`,
         its z-axis tilted away from the world's z-axis.
     """
+    tool_frame = left_or_only_arm(robot).end_effector.tool_frame
+    return cup_held_with(
+        robot=robot,
+        tool_T_cup=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            roll=0.4, pitch=0.3, reference_frame=tool_frame
+        ),
+    )
+
+
+def cup_held_upright(robot: AbstractRobot) -> Cup:
+    """
+    :param robot: The robot that holds the cup.
+    :return: A cup fixed below the tool frame of the left or only gripper of `robot`,
+        its z-axis along the world's z-axis.
+    """
+    tool_frame = left_or_only_arm(robot).end_effector.tool_frame
+    cup_R_tool = np.eye(4)
+    cup_R_tool[:3, :3] = tool_frame.global_pose.to_np()[:3, :3].T
+    return cup_held_with(
+        robot=robot,
+        tool_T_cup=HomogeneousTransformationMatrix3Dimensional(
+            data=cup_R_tool, reference_frame=tool_frame
+        ),
+    )
+
+
+def cup_held_with(
+    robot: AbstractRobot, *, tool_T_cup: HomogeneousTransformationMatrix3Dimensional
+) -> Cup:
+    """
+    :param robot: The robot that holds the cup.
+    :param tool_T_cup: Where the cup is fixed, relative to the tool frame.
+    :return: A cup fixed below the tool frame of the left or only gripper of `robot`.
+    """
     world = robot._world
     tool_frame = left_or_only_arm(robot).end_effector.tool_frame
     shapes = ShapeCollection(shapes=[Cylinder(width=0.08, height=0.07)])
@@ -2347,23 +2392,19 @@ def cup_held_tilted(robot: AbstractRobot) -> Cup:
             connection=FixedConnection(
                 parent=tool_frame,
                 child=body,
-                parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    roll=0.4, pitch=0.3, reference_frame=tool_frame
-                ),
+                parent_T_connection_expression=tool_T_cup,
             )
         )
         world.add_semantic_annotation(semantic_annotation=cup)
     return cup
 
 
-def drive_ahead(robot: AbstractRobot) -> NavigateAction:
+def pose_ahead(robot: AbstractRobot) -> Pose2Dimensional:
     """
     :param robot: The robot that drives.
-    :return: The drive moving `robot` a short way.
+    :return: A pose a short way ahead of `robot`.
     """
-    return NavigateAction(
-        planar_goal_pose=Pose2Dimensional.from_xy_yaw(x=0.3, reference_frame=robot.root)
-    )
+    return Pose2Dimensional.from_xy_yaw(x=0.3, reference_frame=robot.root)
 
 
 def test_a_tilted_cup_in_a_gripper_ends_upright(multiple_robot_apartment_context):
@@ -2373,7 +2414,7 @@ def test_a_tilted_cup_in_a_gripper_ends_upright(multiple_robot_apartment_context
     _, robot, extensions = multiple_robot_apartment_context
     cup = cup_held_tilted(robot)
     carry = CarryAction(
-        navigate=drive_ahead(robot), holding_arms=[left_or_only_arm(robot)]
+        planar_goal_pose=pose_ahead(robot), holding_arms=[left_or_only_arm(robot)]
     )
 
     run_plan(carry, extensions)
@@ -2390,7 +2431,7 @@ def test_a_cup_picked_up_earlier_in_the_plan_ends_upright(
     _, robot, extensions = multiple_robot_apartment_context
     cup = cup_in_reach(robot, "tilted_cup", roll=0.3)
     arm = left_or_only_arm(robot)
-    carry = CarryAction(navigate=drive_ahead(robot), holding_arms=[arm])
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm])
 
     run_plan(
         Sequence(nodes=[PickUpAction.from_above(graspable=cup, arm=arm), carry]),
@@ -2411,14 +2452,17 @@ def test_a_robot_holding_nothing_drives_with_its_arms_parked(
     Without a holding arm, the drive and the parking of every arm are all a carry does.
     """
     _, robot, extensions = multiple_robot_apartment_context
-    carry = CarryAction(navigate=drive_ahead(robot), holding_arms=[])
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[])
 
     run_plan(carry, extensions)
 
-    navigate, park_arms = carry.nodes
-    assert navigate is carry.navigate
-    assert isinstance(park_arms, ParkArmsAction)
+    [park_arms] = [
+        node for node in carry.descendants if isinstance(node, ParkArmsAction)
+    ]
     assert park_arms.arms == robot.all_arms
+    assert not [
+        node for node in carry.descendants if isinstance(node, KeepHeldBodyUpright)
+    ]
 
 
 def test_only_the_arms_holding_nothing_are_parked(
@@ -2430,13 +2474,13 @@ def test_only_the_arms_holding_nothing_are_parked(
     _, robot, extensions = multiple_robot_apartment_context
     cup_held_tilted(robot)
     holding_arm = left_or_only_arm(robot)
-    carry = CarryAction(navigate=drive_ahead(robot), holding_arms=[holding_arm])
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[holding_arm])
 
     run_plan(carry, extensions)
 
     parked_arms = [
         arm
-        for node in carry.nodes
+        for node in carry.descendants
         if isinstance(node, ParkArmsAction)
         for arm in node.arms
     ]
@@ -2451,14 +2495,13 @@ def test_a_carry_holds_all_its_steps_once_it_expanded(
     """
     _, robot, extensions = multiple_robot_apartment_context
     arm = left_or_only_arm(robot)
-    carry = CarryAction(navigate=drive_ahead(robot), holding_arms=[arm])
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm])
 
     expand(carry, extensions)
 
-    assert carry.nodes[0] is carry.navigate
     assert [
         node.end_effector
-        for node in carry.nodes
+        for node in carry.descendants
         if isinstance(node, KeepHeldBodyUpright)
     ] == [arm.end_effector]
 
@@ -2475,7 +2518,7 @@ def test_an_arm_with_nothing_below_its_tool_frame_is_not_parked(
     tool_frame = arm.end_effector.tool_frame
     world_R_tool_before = tool_frame.global_pose.to_np()[:3, :3]
     up_in_tool = world_R_tool_before.T @ np.array([0.0, 0.0, 1.0])
-    carry = CarryAction(navigate=drive_ahead(robot), holding_arms=[arm])
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm])
 
     run_plan(carry, extensions)
 
@@ -2483,7 +2526,7 @@ def test_an_arm_with_nothing_below_its_tool_frame_is_not_parked(
     assert np.arccos(np.clip(up_in_world[2], -1.0, 1.0)) <= carry.upright_threshold
     assert arm not in [
         parked
-        for node in carry.nodes
+        for node in carry.descendants
         if isinstance(node, ParkArmsAction)
         for parked in node.arms
     ]
@@ -2498,7 +2541,7 @@ def test_a_cup_picked_up_by_a_statement_ends_upright(
     _, robot, extensions = multiple_robot_apartment_context
     cup = cup_in_reach(robot, "tilted_cup", roll=0.3)
     arm = left_or_only_arm(robot)
-    carry = CarryAction(navigate=drive_ahead(robot), holding_arms=[arm])
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm])
 
     run_plan(
         Sequence(
@@ -2536,9 +2579,7 @@ def test_a_carry_grounded_from_a_statement_ends_upright(
         Sequence(
             nodes=[
                 a(CarryAction)(
-                    navigate=a(NavigateAction)(
-                        planar_goal_pose=drive_ahead(robot).planar_goal_pose
-                    ),
+                    planar_goal_pose=pose_ahead(robot),
                     holding_arms=[left_or_only_arm(robot)],
                 )
             ]
@@ -2559,7 +2600,7 @@ def test_a_carry_runs_where_the_statechart_was_received(
     world, robot, extensions = multiple_robot_apartment_context
     cup = cup_held_tilted(robot)
     carry = CarryAction(
-        navigate=drive_ahead(robot), holding_arms=[left_or_only_arm(robot)]
+        planar_goal_pose=pose_ahead(robot), holding_arms=[left_or_only_arm(robot)]
     )
     sender = simulated_executor(extensions)
     sent = statechart_of(sender, carry)
@@ -2593,7 +2634,7 @@ def test_a_placing_carries_its_object_to_where_it_stands(
     target = Pose3Dimensional.from_xyz_rpy(x=0.8, z=0.8, reference_frame=robot.root)
     move_and_place = MoveAndPlaceAction(
         carry=CarryAction(
-            navigate=drive_ahead(robot), holding_arms=[left_or_only_arm(robot)]
+            planar_goal_pose=pose_ahead(robot), holding_arms=[left_or_only_arm(robot)]
         ),
         face_and_look_at=FaceAndLookAtAction(
             face_at=FaceAtAction(look_target=target),
@@ -2605,6 +2646,156 @@ def test_a_placing_carries_its_object_to_where_it_stands(
     expand(move_and_place, extensions)
 
     assert move_and_place.nodes[0] is move_and_place.carry
+
+
+# %% the contract of a carry
+
+
+def test_a_carry_ends_at_its_goal_with_each_holding_arm_enforced_upright(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    A carry is a drive whose contract also enforces that what the holding arms hold is
+    upright.
+    """
+    _, robot, _ = multiple_robot_apartment_context
+    arm = left_or_only_arm(robot)
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm])
+
+    assert carry.contract == Contract(
+        effects=[
+            BecomesTrue(
+                fact=RobotAt(
+                    base_pose=carry.planar_goal_pose, arrival_threshold=carry.threshold
+                )
+            )
+        ],
+        enforced_facts=[
+            HeldUpright(
+                end_effector=arm.end_effector, threshold=carry.upright_threshold
+            )
+        ],
+    )
+
+
+def test_a_carry_of_a_tilted_cup_keeps_its_contract(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    The enforced fact need not be true when the carry starts, and is true once it
+    succeeded, as its contract checking has seen.
+    """
+    _, robot, extensions = multiple_robot_apartment_context
+    arm = left_or_only_arm(robot)
+    cup_held_tilted(robot)
+    carry = CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm])
+    checking = ContractChecking()
+
+    run_plan(carry, [*extensions, checking])
+
+    [upright] = carry.contract.enforced_facts
+    [last_change] = checking.history.timelines[upright].changes
+    assert last_change.is_true
+    assert last_change.cause is carry
+
+
+def test_a_drive_that_enforces_the_cup_upright_turns_it_upright(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    Any drive carries once its contract is edited to enforce the fact, since the fact
+    brings its own motion.
+    """
+    _, robot, extensions = multiple_robot_apartment_context
+    cup = cup_held_tilted(robot)
+    drive = NavigateAction(
+        planar_goal_pose=pose_ahead(robot),
+        contract_edits=[
+            EnforceFact(fact=HeldUpright(end_effector=left_or_only_arm(robot).end_effector))
+        ],
+    )
+
+    run_plan(drive, [*extensions, ContractChecking()])
+
+    assert tilt_from_upright(cup.root) <= HeldUpright.threshold
+
+
+def test_a_drive_that_only_watches_a_tilted_cup_does_not_start(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    A watched fact has to be true when the action starts, since nothing in the action
+    makes it so.
+    """
+    _, robot, extensions = multiple_robot_apartment_context
+    cup_held_tilted(robot)
+    drive = NavigateAction(
+        planar_goal_pose=pose_ahead(robot),
+        contract_edits=[
+            MaintainFact(
+                fact=HeldUpright(end_effector=left_or_only_arm(robot).end_effector)
+            )
+        ],
+    )
+
+    with pytest.raises(PreconditionNotMet):
+        run_plan(drive, [*extensions, ContractChecking()])
+
+
+def test_a_drive_that_watches_an_upright_cup_keeps_it_upright(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    The watcher binds the cup held when the drive starts, and sees it upright all along.
+    """
+    _, robot, extensions = multiple_robot_apartment_context
+    cup = cup_held_upright(robot)
+    drive = NavigateAction(
+        planar_goal_pose=pose_ahead(robot),
+        contract_edits=[
+            MaintainFact(
+                fact=HeldUpright(end_effector=left_or_only_arm(robot).end_effector)
+            )
+        ],
+    )
+
+    run_plan(drive, [*extensions, ContractChecking()])
+
+    assert tilt_from_upright(cup.root) <= HeldUpright.threshold
+
+
+def test_a_cup_held_straight_is_upright(multiple_robot_apartment_context) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+    context = StatechartContext.with_extensions(world=world, extensions=extensions)
+    cup_held_upright(robot)
+
+    upright = HeldUpright(end_effector=left_or_only_arm(robot).end_effector)
+
+    assert upright.is_true(context=context)
+
+
+def test_a_cup_held_tilted_past_the_threshold_is_not_upright(
+    multiple_robot_apartment_context,
+) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+    context = StatechartContext.with_extensions(world=world, extensions=extensions)
+    cup = cup_held_tilted(robot)
+
+    upright = HeldUpright(end_effector=left_or_only_arm(robot).end_effector)
+
+    assert tilt_from_upright(cup.root) > upright.threshold
+    assert not upright.is_true(context=context)
+
+
+def test_an_end_effector_holding_nothing_has_no_judgement_of_being_upright(
+    multiple_robot_apartment_context,
+) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+    context = StatechartContext.with_extensions(world=world, extensions=extensions)
+    upright = HeldUpright(end_effector=left_or_only_arm(robot).end_effector)
+
+    with pytest.raises(NothingHeld):
+        upright.is_true(context=context)
 
 
 # %% both arms handling objects at once

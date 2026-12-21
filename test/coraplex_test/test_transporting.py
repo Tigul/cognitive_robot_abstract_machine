@@ -141,7 +141,7 @@ def _place_at(
 
 def _standing_positions(navigate: Match) -> ReachabilityLocation:
     """
-    :param navigate: The statement of a drive to where the robot stands.
+    :param navigate: The statement of a drive, or of a carry, to where the robot stands.
     :return: The location the standing pose of `navigate` is sampled from.
     """
     return navigate._kwargs_["planar_goal_pose"]._domain_.domain
@@ -209,9 +209,7 @@ def test_a_transport_of_a_graspable_stands_around_the_object_then_the_target(
     )
 
     pick_up_location = _standing_positions(transport.pick_up._kwargs_["navigate"])
-    place_location = _standing_positions(
-        transport.place._kwargs_["carry"]._kwargs_["navigate"]
-    )
+    place_location = _standing_positions(transport.place._kwargs_["carry"])
     assert pick_up_location.target_pose.reference_frame is milk.root
     assert place_location.target_pose is target
     assert transport.place._kwargs_["carry"]._kwargs_["holding_arms"] == [
@@ -905,7 +903,7 @@ def test_a_move_and_place_from_a_standing_position_places_with_the_given_arm(
         arm=robot.left_arm,
     )
 
-    assert move_and_place.carry.navigate.planar_goal_pose is standing_position
+    assert move_and_place.carry.planar_goal_pose is standing_position
     assert move_and_place.carry.holding_arms == [robot.left_arm]
     assert move_and_place.face_and_look_at.face_at.look_target is target
     assert move_and_place.face_and_look_at.look_at.look_target is target

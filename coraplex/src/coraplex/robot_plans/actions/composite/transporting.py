@@ -91,15 +91,13 @@ class TransportAction(SequentialAction):
             ),
             place=a(MoveAndPlaceAction)(
                 carry=a(CarryAction)(
-                    navigate=a(NavigateAction)(
-                        planar_goal_pose=variable(
-                            Pose2Dimensional,
-                            domain=ReachabilityLocation(
-                                target_pose=goal_pose,
-                                arm=arm,
-                                context=context,
-                            ),
-                        )
+                    planar_goal_pose=variable(
+                        Pose2Dimensional,
+                        domain=ReachabilityLocation(
+                            target_pose=goal_pose,
+                            arm=arm,
+                            context=context,
+                        ),
                     ),
                     holding_arms=[arm],
                 ),
@@ -184,10 +182,7 @@ class MoveAndPlaceAction(SequentialAction):
         :return: The step placing the object from `standing_position`.
         """
         return cls(
-            carry=CarryAction(
-                navigate=NavigateAction(planar_goal_pose=standing_position),
-                holding_arms=[arm],
-            ),
+            carry=CarryAction(planar_goal_pose=standing_position, holding_arms=[arm]),
             face_and_look_at=FaceAndLookAtAction(
                 face_at=FaceAtAction(look_target=goal_pose),
                 look_at=LookAtAction(look_target=goal_pose),

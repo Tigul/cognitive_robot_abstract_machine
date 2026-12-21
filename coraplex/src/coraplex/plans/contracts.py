@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 
 import krrood.symbolic_math.symbolic_math as sm
-from coraplex.facts.base import Fact, ObservableFact
+from coraplex.facts.base import EnforceableFact, Fact, ObservableFact, WatchableFact
 from coraplex.plans.exceptions import EffectNotInContract
 from coraplex.plans.failures import (
     EffectNotAchieved,
@@ -93,16 +93,33 @@ class Contract:
     The facts about the robot that must hold before the action starts.
     """
 
-    maintained_facts: list[ObservableFact] = field(default_factory=list)
+    maintained_facts: list[WatchableFact] = field(default_factory=list)
     """
     The facts that must be true when the action starts and stay true for as long as it
-    runs.
+    runs, which the action only watches.
+    """
+
+    enforced_facts: list[EnforceableFact] = field(default_factory=list)
+    """
+    The facts the action makes true by its own motion, which need not be true when it
+    starts, and keeps true for as long as it runs.
     """
 
     effects: list[Effect] = field(default_factory=list)
     """
     The facts the action changes once it succeeded.
     """
+
+    @property
+    def effects_checked_afterwards(self) -> list[Effect]:
+        """
+        :return: :attr:`effects`, and for each of :attr:`enforced_facts` the effect that
+            it is true once the action succeeded.
+        """
+        return [
+            *self.effects,
+            *[BecomesTrue(fact=fact) for fact in self.enforced_facts],
+        ]
 
 
 # %% editing the contract of one action
@@ -168,7 +185,7 @@ class MaintainFact(ContractEdit):
     Adds a fact the action has to keep true from its start to its end.
     """
 
-    fact: ObservableFact
+    fact: WatchableFact
     """
     The fact to keep true.
     """
@@ -177,6 +194,21 @@ class MaintainFact(ContractEdit):
         return replace(
             contract, maintained_facts=[*contract.maintained_facts, self.fact]
         )
+
+
+@dataclass(kw_only=True)
+class EnforceFact(ContractEdit):
+    """
+    Adds a fact the action makes true by its own motion and keeps true until its end.
+    """
+
+    fact: EnforceableFact
+    """
+    The fact to enforce.
+    """
+
+    def edit_contract(self, *, contract: Contract) -> Contract:
+        return replace(contract, enforced_facts=[*contract.enforced_facts, self.fact])
 
 
 # %% actions with a contract
@@ -222,11 +254,20 @@ class HasContract(Action, ABC):
     def create_monitors(self) -> list[StatechartNode]:
         """
         Differs from :meth:`~coraplex.robot_plans.actions.base.Action.create_monitors`
-        in watching each of the maintained facts of :attr:`contract`.
+        in watching each of the maintained facts of :attr:`contract` and in running the
+        motion that enforces each of its enforced facts.
         """
+        contract = self.contract
         return [
             *super().create_monitors(),
-            *[FactStaysTrue(fact=fact) for fact in self.contract.maintained_facts],
+            *[
+                fact.create_watcher(context=self.context)
+                for fact in contract.maintained_facts
+            ],
+            *[
+                fact.build_enforcement(context=self.context)
+                for fact in contract.enforced_facts
+            ],
         ]
 
     def on_start(self) -> None:
@@ -352,7 +393,7 @@ class ContractChecking(ContextExtension):
         """
         self.anchored_effects[action] = {
             effect.fact: effect.fact.anchored(context=action.context)
-            for effect in action.contract.effects
+            for effect in action.contract.effects_checked_afterwards
         }
 
     def raise_unless_preconditions_hold(self, *, action: HasContract) -> None:
@@ -377,7 +418,7 @@ class ContractChecking(ContextExtension):
         :param action: The action that succeeded.
         :raises EffectNotAchieved: If one of its effects was not achieved.
         """
-        for effect in action.contract.effects:
+        for effect in action.contract.effects_checked_afterwards:
             if not self._record_truth(
                 fact=self.anchored_effects[action][effect.fact],
                 action=action,
@@ -417,10 +458,41 @@ class ContractChecking(ContextExtension):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class FactStaysTrue(FailsOnObservingFalse, EndedByOwner, MotionStatechartNode):
+class FactWatcher(FailsOnObservingFalse, EndedByOwner, MotionStatechartNode, ABC):
     """
     Observes True while :attr:`fact` is not seen false, so the nodes running beside it
     can still reach their goals, and fails on the tick it is seen false.
+    """
+
+    fact: WatchableFact
+    """
+    The fact that has to stay true while this node runs.
+    """
+
+    def on_end(self) -> None:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.on_end` in recording a failure
+        in the history of the context's :class:`ContractChecking`, if it has one.
+
+        :raises FactBecameFalse: If this node failed, as :attr:`fact` was seen false.
+        """
+        super().on_end()
+        if self.life_cycle_state != LifeCycleValue.FAILED:
+            return
+        checking = self.context.get_extension(extension_type=ContractChecking)
+        if checking is not None:
+            checking.history.track(fact=self.fact).record(
+                change=TruthChange(
+                    is_true=False, tick=self.context.tick_count, cause=None
+                )
+            )
+        raise FactBecameFalse(fact=self.fact)
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class FactStaysTrue(FactWatcher):
+    """
+    A :class:`FactWatcher` seeing the fact false where its observation says so.
     """
 
     fact: ObservableFact
@@ -441,22 +513,3 @@ class FactStaysTrue(FailsOnObservingFalse, EndedByOwner, MotionStatechartNode):
                 sm.Scalar.const_false(),
             )
         )
-
-    def on_end(self) -> None:
-        """
-        Differs from :meth:`~cramph.node.StatechartNode.on_end` in recording a failure
-        in the history of the context's :class:`ContractChecking`, if it has one.
-
-        :raises FactBecameFalse: If this node failed, as :attr:`fact` was seen false.
-        """
-        super().on_end()
-        if self.life_cycle_state != LifeCycleValue.FAILED:
-            return
-        checking = self.context.get_extension(extension_type=ContractChecking)
-        if checking is not None:
-            checking.history.track(fact=self.fact).record(
-                change=TruthChange(
-                    is_true=False, tick=self.context.tick_count, cause=None
-                )
-            )
-        raise FactBecameFalse(fact=self.fact)

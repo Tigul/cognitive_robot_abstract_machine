@@ -6,7 +6,6 @@ robot.
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.executors import RealRobotPlanExecutor
 from coraplex.robot_plans.actions.composite.carrying import CarryAction
-from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.statechart import Statechart
@@ -59,10 +58,8 @@ def test_a_carry_runs_against_a_controller_in_another_process(
         ros_node=session.node,
     )
     carry = CarryAction(
-        navigate=NavigateAction(
-            planar_goal_pose=Pose3Dimensional.from_xyz_rpy(
-                x=0.3, reference_frame=stretch.root
-            )
+        planar_goal_pose=Pose3Dimensional.from_xyz_rpy(
+            x=0.3, reference_frame=stretch.root
         ),
         holding_arms=[arm],
     )
