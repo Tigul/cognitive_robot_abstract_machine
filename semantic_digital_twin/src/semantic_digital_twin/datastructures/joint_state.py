@@ -101,20 +101,21 @@ class JointState(SubclassJSONSerializer):
                 return target_value
         raise ConnectionNotInJointStateError(joint_state=self, connection=connection)
 
-    def is_achieved(self) -> bool:
+    def is_achieved(self, *, tolerance: float = 1e-2) -> bool:
         """
         Checks if the defined joint state is achieved.
 
-        :return: True if all connections are in the specified target value, False
-            otherwise
+        A target outside the limits of its connection is achieved at the limit, and a
+        rotation without limits at the same angle whatever number of turns it has made.
+
+        :param tolerance: How far, in rad or m, a connection may be from its target
+            value.
+        :return: True if every connection is within `tolerance` of its target value,
+            False otherwise
         """
         return all(
-            [
-                np.allclose(connection.position, target_value, atol=1e-2)
-                for connection, target_value in zip(
-                    self.connections, self.target_values
-                )
-            ]
+            connection.distance_to_position(target=target_value) <= tolerance
+            for connection, target_value in self.items()
         )
 
     def apply_to(self, *, world: World) -> None:

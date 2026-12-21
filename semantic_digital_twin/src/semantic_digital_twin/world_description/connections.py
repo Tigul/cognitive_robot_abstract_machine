@@ -206,6 +206,20 @@ class ActiveConnection1DOF(ActiveConnection, ABC):
         ) / self.multiplier
         self._world.notify_state_change()
 
+    def distance_to_position(self, *, target: float) -> float:
+        """
+        :param target: A position in the units of :attr:`position`.
+        :return: How far :attr:`position` is from `target`, once `target` is brought
+            inside the position limits of the connection, as it is where a motion aims
+            for it.
+        """
+        limits = self.dof.limits
+        if limits.lower.position is not None:
+            target = max(target, limits.lower.position)
+        if limits.upper.position is not None:
+            target = min(target, limits.upper.position)
+        return abs(target - self.position)
+
     @property
     def velocity(self) -> float:
         return self._world.state[self.raw_dof.id].velocity * self.multiplier
@@ -483,6 +497,20 @@ class ScrewAxisConnection(ActiveConnection1DOF):
         from observed poses.
         """
         return 1e-6
+
+    def distance_to_position(self, *, target: float) -> float:
+        """
+        Differs from :meth:`ActiveConnection1DOF.distance_to_position` in measuring the
+        angle between the two along the shorter way round for a rotation without
+        position limits, which turns past a full circle.
+        """
+        if not (
+            self.behaves_like_a_revolute_connection
+            and not self.dof.has_position_limits()
+        ):
+            return super().distance_to_position(target=target)
+        difference = target - self.position
+        return abs((difference + np.pi) % (2 * np.pi) - np.pi)
 
     @property
     def behaves_like_a_revolute_connection(self) -> bool:

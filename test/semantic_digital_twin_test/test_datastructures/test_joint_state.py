@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from semantic_digital_twin.datastructures.exceptions import (
@@ -64,3 +65,45 @@ def test_a_joint_state_has_no_target_value_for_a_connection_it_leaves_out(
 
     with pytest.raises(ConnectionNotInJointStateError):
         joint_state.target_value(connection=left_joint)
+
+
+# %% whether a joint state is achieved
+
+
+def test_a_rotation_without_limits_is_at_its_target_a_full_turn_away(
+    pr2_world_state_reset,
+):
+    forearm_roll = pr2_world_state_reset.get_connection_by_name(
+        name="l_forearm_roll_joint"
+    )
+    joint_state = JointState.from_mapping(mapping={forearm_roll: 4.2})
+
+    forearm_roll.position = 4.2 - 2 * np.pi
+
+    assert joint_state.is_achieved()
+
+
+def test_a_joint_is_at_a_target_beyond_its_limit_once_it_reaches_the_limit(
+    pr2_world_state_reset,
+):
+    shoulder_pan = pr2_world_state_reset.get_connection_by_name(
+        name="l_shoulder_pan_joint"
+    )
+    upper_limit = shoulder_pan.dof.limits.upper.position
+    joint_state = JointState.from_mapping(mapping={shoulder_pan: upper_limit + 1.0})
+
+    shoulder_pan.position = upper_limit
+
+    assert joint_state.is_achieved()
+
+
+def test_a_joint_state_is_not_achieved_beyond_the_tolerance(pr2_world_state_reset):
+    shoulder_pan = pr2_world_state_reset.get_connection_by_name(
+        name="l_shoulder_pan_joint"
+    )
+    joint_state = JointState.from_mapping(mapping={shoulder_pan: 0.5})
+
+    shoulder_pan.position = 0.5 + 0.05
+
+    assert not joint_state.is_achieved(tolerance=0.01)
+    assert joint_state.is_achieved(tolerance=0.1)

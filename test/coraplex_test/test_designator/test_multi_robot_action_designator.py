@@ -17,6 +17,7 @@ from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.exceptions import NoFloorBelowRobot
 from coraplex.facts.held_upright import HeldUpright
 from coraplex.facts.robot_at import RobotAt
+from coraplex.facts.robot_posture import ArmsParked, TorsoAt
 from coraplex.plans.contracts import (
     BecomesTrue,
     Contract,
@@ -2711,7 +2712,9 @@ def test_a_drive_that_enforces_the_cup_upright_turns_it_upright(
     drive = NavigateAction(
         planar_goal_pose=pose_ahead(robot),
         contract_edits=[
-            EnforceFact(fact=HeldUpright(end_effector=left_or_only_arm(robot).end_effector))
+            EnforceFact(
+                fact=HeldUpright(end_effector=left_or_only_arm(robot).end_effector)
+            )
         ],
     )
 
@@ -3021,3 +3024,61 @@ def test_a_gripper_may_touch_its_surroundings_while_its_release_is_reattached(
     )
 
     assert allowances == [True]
+
+
+# %% the contract of the robot's own body
+
+
+def test_moving_the_torso_has_the_effect_that_the_torso_is_in_that_state(
+    multiple_robot_apartment_context,
+) -> None:
+    action = MoveTorsoAction(torso_state=TorsoState.HIGH)
+
+    assert action.contract == Contract(
+        effects=[BecomesTrue(fact=TorsoAt(torso_state=TorsoState.HIGH))]
+    )
+
+
+def test_a_moved_torso_is_in_the_state_it_was_moved_to(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    The effect is checked once the action succeeded, so the torso is in the state.
+    """
+    world, robot, extensions = multiple_robot_apartment_context
+    action = MoveTorsoAction(torso_state=TorsoState.HIGH)
+    checking = ContractChecking()
+
+    run_plan(action, [*extensions, checking])
+
+    [torso_at] = [effect.fact for effect in action.contract.effects]
+    [last_change] = checking.history.timelines[torso_at].changes[-1:]
+    assert last_change.is_true
+    assert last_change.cause is action
+
+
+def test_parking_arms_has_the_effect_that_they_are_parked(
+    multiple_robot_apartment_context,
+) -> None:
+    _, robot, _ = multiple_robot_apartment_context
+    action = ParkArmsAction(arms=robot.all_arms)
+
+    assert action.contract == Contract(
+        effects=[BecomesTrue(fact=ArmsParked(arms=tuple(robot.all_arms)))]
+    )
+
+
+def test_parked_arms_are_parked_once_the_action_succeeded(
+    multiple_robot_apartment_context,
+) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+    action = ParkArmsAction(arms=robot.all_arms)
+    checking = ContractChecking()
+
+    run_plan(action, [*extensions, checking])
+
+    [parked] = [effect.fact for effect in action.contract.effects]
+    assert parked.is_true(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+    assert checking.history.timelines[parked].changes[-1].cause is action
