@@ -5,7 +5,7 @@
 - Merged cram2/main; `Holding` judged by fingertips in physical and real runs (committed `0b7e62c37d`, not pushed).
 - Edits about an open object are stated as statements (`an(AddEffect)(...)`); a plain fact on a symbolic body raises `FactAboutOpenObject`; `RemoveEffect(effect=...)` as before (committed `6b6714a58a`, not pushed).
 - `OpenAction`/`CloseAction` have effects on the new fact `Opened(mechanism, opened_fraction=0.25)` (committed `171bdb77ed`, not pushed); composites stay without a contract for now.
-- Navigation drives (`NavigateAction`, `PathPlanningNavigateAction`) have `BecomesTrue(RobotAt(base_pose, arrival_threshold))` (committed `019e7c2903`, not pushed); the path drive now faces its last pose by the base's front; a goal in a frame a drive carries has no effect.
+- Navigation drives (`NavigateAction`, `PathPlanningNavigateAction`) have `BecomesTrue(RobotAt(base_pose, arrival_threshold))` (committed `019e7c2903`, `f93802d740`, not pushed); the path drive faces its last pose by the base's front; `ContractChecking` anchors the effect facts at the start of an action (`Fact.anchored`), so goals in the robot's frame are checked.
 - Facts are plain dataclasses, not krrood predicates; judged by `is_true(context=...)` (committed `2bab196150`, not pushed).
 - Decided: real robot squeezes by the end effector's squeeze; lost hold fails as `FactBecameFalse`; `GraspOutcome.OBJECT_HELD` derives from the `Holding` effect (neither implemented yet).
 
