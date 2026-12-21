@@ -17,6 +17,7 @@ from coraplex.plans.failures import (
     PreconditionNotMet,
 )
 from coraplex.robot_plans.actions.base import Action
+from cramph.composites import Parallel
 from cramph.context import ContextExtension
 from cramph.data_types import LifeCycleValue
 from cramph.node import (
@@ -255,7 +256,7 @@ class HasContract(Action, ABC):
         """
         Differs from :meth:`~coraplex.robot_plans.actions.base.Action.create_monitors`
         in watching each of the maintained facts of :attr:`contract` and in running the
-        motion that enforces each of its enforced facts.
+        motion that enforces each of its enforced facts, and watching it from then on.
         """
         contract = self.contract
         return [
@@ -265,7 +266,13 @@ class HasContract(Action, ABC):
                 for fact in contract.maintained_facts
             ],
             *[
-                fact.build_enforcement(context=self.context)
+                EnforcedFactStaysTrue(
+                    name=f"{self.name}/enforce_{type(fact).__name__}",
+                    nodes=[
+                        fact.build_enforcement(context=self.context),
+                        fact.create_watcher(context=self.context),
+                    ],
+                )
                 for fact in contract.enforced_facts
             ],
         ]
@@ -513,3 +520,21 @@ class FactStaysTrue(FactWatcher):
                 sm.Scalar.const_false(),
             )
         )
+
+
+@dataclass(repr=False, eq=False, kw_only=True)
+class EnforcedFactStaysTrue(Parallel):
+    """
+    Runs the motion that enforces a fact beside the watcher of that fact, which starts
+    once the motion observed True, so the fact may be false until then.
+
+    Its first node is the motion and its second the :class:`FactWatcher`. The watcher
+    fails this node, and with it the action, as soon as it sees the fact false again.
+    """
+
+    def _wire_children(self) -> None:
+        """
+        Starts the watcher once the motion observes True.
+        """
+        motion, watcher = self.nodes
+        watcher.start_condition = motion.observes_true

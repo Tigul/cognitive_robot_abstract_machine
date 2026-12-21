@@ -7,16 +7,19 @@ from __future__ import annotations
 
 import inspect
 from copy import deepcopy
+from dataclasses import dataclass
 
 import pytest
 
-from coraplex.facts.base import Fact
+from coraplex.facts.base import EnforceableFact, Fact
 from coraplex.plans.contracts import (
     AddEffect,
     BecomesFalse,
     BecomesTrue,
     ContractChecking,
     ContractEdit,
+    EnforcedFactStaysTrue,
+    FactWatcher,
     MaintainFact,
     RemoveEffect,
     FactHistory,
@@ -46,8 +49,12 @@ from coraplex.facts.supported import Supported
 from cramph.composites import Parallel, Sequence
 from cramph.context import MissingContextExtensionError, StatechartContext
 from cramph.data_types import ObservationStateValue
+from cramph.data_types import LifeCycleValue
 from cramph.exceptions import MissingContextExtensionError
-from cramph.node import StatechartNode
+from cramph.monitors import CountTicks
+from cramph.executor import StatechartExecutor
+from cramph.node import EndedByOwner, EndStatechart, StatechartNode
+from cramph.statechart import Statechart
 from cramph.world_modification_nodes import MoveBranch
 from krrood.entity_query_language.factories import a, an, variable_from
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
@@ -63,7 +70,12 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 )
 from semantic_digital_twin.world_description.world_entity import Body
 
-from ...plan_running import run_plan, simulated_executor, statechart_of
+from ...plan_running import (
+    context_of as context_of_extensions,
+    run_plan,
+    simulated_executor,
+    statechart_of,
+)
 from ...statechart_json_round_trip import StatechartSentThroughJSON
 from ..conftest import expand
 from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
@@ -972,6 +984,134 @@ def test_no_model_describes_the_contract_edits_of_a_statement(pr2_apartment_cont
         placing(contract_edits=[MaintainFact(fact=held_by_the_left_hand)]).variables
         == placing(contract_edits=[]).variables
     )
+
+
+# %% an enforced fact that is seen false again
+
+
+@dataclass(kw_only=True, unsafe_hash=True)
+class FactTrueAtScriptedTicks(EnforceableFact):
+    """
+    A fact that is true on the ticks a script says, whatever the world is like.
+    """
+
+    truths: tuple[bool, ...]
+    """
+    Whether the fact is true on each tick, the last one for every tick after.
+    """
+
+    def truth_at(self, *, tick: int) -> ObservationStateValue:
+        """
+        :return: What a node observes on `tick`.
+        """
+        if self.truths[min(tick, len(self.truths) - 1)]:
+            return ObservationStateValue.TRUE
+        return ObservationStateValue.FALSE
+
+    def is_true(self, *, context: StatechartContext) -> bool:
+        return self.truth_at(tick=context.tick_count) == ObservationStateValue.TRUE
+
+    def create_watcher(self, *, context: StatechartContext) -> StatechartNode:
+        return WatchingScriptedTruth(fact=self)
+
+    def build_enforcement(self, *, context: StatechartContext) -> StatechartNode:
+        return MovingTowardsScriptedTruth(fact=self)
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class MovingTowardsScriptedTruth(EndedByOwner, StatechartNode):
+    """
+    A motion that observes what :attr:`fact` scripts for each tick.
+    """
+
+    fact: FactTrueAtScriptedTicks
+    """
+    The fact scripting what this node observes.
+    """
+
+    def on_tick(self) -> ObservationStateValue:
+        return self.fact.truth_at(tick=self.context.tick_count)
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class WatchingScriptedTruth(FactWatcher):
+    """
+    A watcher that observes what :attr:`fact` scripts for each tick.
+    """
+
+    fact: FactTrueAtScriptedTicks
+    """
+    The fact scripting what this node observes.
+    """
+
+    def on_tick(self) -> ObservationStateValue:
+        return self.fact.truth_at(tick=self.context.tick_count)
+
+
+def enforcing_for_ten_ticks(
+    *, fact: FactTrueAtScriptedTicks, extensions
+) -> tuple[EnforcedFactStaysTrue, StatechartNode]:
+    """
+    Run an :class:`EnforcedFactStaysTrue` of `fact` beside a counter ending the
+    statechart after ten ticks.
+
+    :return: The node enforcing `fact`, run, and the watcher beneath it.
+    """
+    context = context_of_extensions(extensions)
+    enforcing = EnforcedFactStaysTrue(
+        name="enforcing",
+        nodes=[
+            fact.build_enforcement(context=context),
+            fact.create_watcher(context=context),
+        ],
+    )
+    counter = CountTicks(ticks=10)
+    statechart = Statechart(context=context)
+    statechart.add_nodes(
+        nodes=[enforcing, counter, EndStatechart.when_true(node=counter)]
+    )
+    executor = StatechartExecutor(context=statechart.context)
+    executor.compile(statechart=statechart)
+    executor.tick_until_end(timeout=100)
+    return enforcing, enforcing.nodes[1]
+
+
+def test_a_fact_seen_false_after_it_was_reached_fails_the_enforcing(
+    pr2_apartment_context,
+):
+    """
+    The motion reaches the fact, which is then lost again.
+    """
+    _, _, extensions = pr2_apartment_context
+    fact = FactTrueAtScriptedTicks(truths=(False,) * 3 + (True,) * 3 + (False,))
+
+    with pytest.raises(FactBecameFalse) as raised:
+        enforcing_for_ten_ticks(fact=fact, extensions=extensions)
+
+    assert raised.value.fact == fact
+
+
+def test_a_fact_that_stays_true_once_reached_does_not_fail_the_enforcing(
+    pr2_apartment_context,
+):
+    _, _, extensions = pr2_apartment_context
+    fact = FactTrueAtScriptedTicks(truths=(False,) * 3 + (True,))
+
+    _, watcher = enforcing_for_ten_ticks(fact=fact, extensions=extensions)
+
+    assert watcher.life_cycle_state == LifeCycleValue.RUNNING
+
+
+def test_a_fact_not_yet_true_does_not_fail_the_enforcing(pr2_apartment_context):
+    """
+    The watcher waits for the motion to arrive, so the fact may be false until then.
+    """
+    _, _, extensions = pr2_apartment_context
+    fact = FactTrueAtScriptedTicks(truths=(False,))
+
+    _, watcher = enforcing_for_ten_ticks(fact=fact, extensions=extensions)
+
+    assert watcher.life_cycle_state == LifeCycleValue.NOT_STARTED
 
 
 # %% grounding against the contracts
