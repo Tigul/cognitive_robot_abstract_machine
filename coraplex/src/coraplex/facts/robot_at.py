@@ -66,6 +66,24 @@ class RobotAt(Fact):
         """
         return hash(self._identity)
 
+    def anchored(self, *, context: StatechartContext) -> RobotAt:
+        """
+        Differs from :meth:`~coraplex.facts.base.Fact.anchored` in expressing
+        :attr:`base_pose` in the root of the world, so a pose given relative to the robot
+        stays where it was when it was read.
+        """
+        world = context.world
+        if self.base_pose.reference_frame in (None, world.root):
+            return self
+        return RobotAt(
+            base_pose=Pose2Dimensional.from_pose(
+                pose=world.transform(
+                    spatial_object=self.base_pose.pose, target_frame=world.root
+                )
+            ),
+            arrival_threshold=self.arrival_threshold,
+        )
+
     def is_true(self, *, context: StatechartContext) -> bool:
         world = context.world
         mobile_base = context.require_extension(

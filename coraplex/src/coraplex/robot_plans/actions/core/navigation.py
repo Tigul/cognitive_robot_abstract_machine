@@ -39,7 +39,6 @@ from giskardpy.motion_statechart.monitors.joint_monitors import (
 )
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPosition
 from giskardpy.motion_statechart.tasks.pointing import Pointing
-from semantic_digital_twin.world_description.connections import WheeledDrive
 from semantic_digital_twin.exceptions import MissingMovableJointError
 from semantic_digital_twin.reasoning.predicates import InsideOf
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -85,16 +84,6 @@ class DrivesBase(
 
     @property
     def declared_contract(self) -> Contract:
-        # a goal given in a frame that a drive carries moves with the base, so the base
-        # is never at it; a goal without a frame lies in the root of the world
-        frame = self.planar_goal_pose.reference_frame
-        if frame is not None and any(
-            isinstance(connection, WheeledDrive)
-            for connection in frame._world.compute_chain_of_connections(
-                root=frame._world.root, tip=frame
-            )
-        ):
-            return Contract()
         return Contract(
             effects=[
                 BecomesTrue(

@@ -186,12 +186,24 @@ def test_a_drive_that_is_not_to_end_at_its_goal_can_drop_that_effect(
     assert driven.contract == Contract()
 
 
-def test_a_drive_to_a_pose_relative_to_the_robot_has_no_effect(pr2_apartment_context):
+def test_drives_to_poses_relative_to_the_robot_end_where_each_one_started_from(
+    pr2_apartment_context,
+):
     world, robot, extensions = pr2_apartment_context
-    goal = Pose2Dimensional.from_xy_yaw(x=1, y=0, yaw=0, reference_frame=robot.root)
-    plan = Sequence(nodes=[NavigateAction(planar_goal_pose=goal)])
+    start = standing_pose(robot=robot)
+    ahead = Pose2Dimensional.from_xy_yaw(x=0.5, y=0, yaw=0, reference_frame=robot.root)
+    plan = Sequence(
+        nodes=[
+            NavigateAction(planar_goal_pose=ahead),
+            NavigateAction(planar_goal_pose=ahead),
+        ]
+    )
 
     run_plan(plan, [*extensions, ContractChecking()])
 
-    [driven] = [node for node in plan.descendants if isinstance(node, NavigateAction)]
-    assert driven.contract == Contract()
+    assert is_at(
+        pose=moved_by(pose=start, x=1.0),
+        threshold=THRESHOLD,
+        world=world,
+        extensions=extensions,
+    )

@@ -7,6 +7,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from typing_extensions import Self
+
 import krrood.symbolic_math.symbolic_math as sm
 from coraplex.facts.exceptions import FactAboutOpenObject
 from cramph.context import StatechartContext
@@ -31,6 +33,15 @@ class Fact(ABC):
         for field_name, value in vars(self).items():
             if isinstance(value, SymbolicExpression):
                 raise FactAboutOpenObject(fact_type=type(self), field_name=field_name)
+
+    def anchored(self, *, context: StatechartContext) -> Self:
+        """
+        :param context: The context of the statechart the fact is checked in.
+        :return: The same statement with every place it names relative to something
+            that moves read now, so it keeps naming that place. A fact naming no such
+            place is returned as it is.
+        """
+        return self
 
     @abstractmethod
     def is_true(self, *, context: StatechartContext) -> bool:

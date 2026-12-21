@@ -237,6 +237,7 @@ class HasContract(Action, ABC):
         super().on_start()
         checking = self.context.get_extension(extension_type=ContractChecking)
         if checking is not None:
+            checking.anchor_effects(action=self)
             checking.raise_unless_preconditions_hold(action=self)
 
     def on_end(self) -> None:
@@ -338,6 +339,22 @@ class ContractChecking(ContextExtension):
     The statements checked so far and how their truth changed.
     """
 
+    anchored_effects: dict[HasContract, dict[Fact, Fact]] = field(default_factory=dict)
+    """
+    For each action that started, each fact of its effects as the action anchored it
+    when it started.
+    """
+
+    def anchor_effects(self, *, action: HasContract) -> None:
+        """
+        Remembers the facts of the effects of `action` as they are anchored now, since
+        they are judged by that when `action` succeeds.
+        """
+        self.anchored_effects[action] = {
+            effect.fact: effect.fact.anchored(context=action.context)
+            for effect in action.contract.effects
+        }
+
     def raise_unless_preconditions_hold(self, *, action: HasContract) -> None:
         """
         :param action: The action that is starting.
@@ -362,7 +379,7 @@ class ContractChecking(ContextExtension):
         """
         for effect in action.contract.effects:
             if not self._record_truth(
-                fact=effect.fact,
+                fact=self.anchored_effects[action][effect.fact],
                 action=action,
                 expected_truth=effect.is_true_afterwards,
                 cause=action,
