@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 import krrood.symbolic_math.symbolic_math as sm
-from coraplex.facts.base import EnforceableFact
+from coraplex.facts.base import EnforceableFact, RobotStateFact
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.contracts import FactWatcher
 from cramph.context import StatechartContext
@@ -28,7 +28,7 @@ from semantic_digital_twin.robots.robot_parts import EndEffector
 
 
 @dataclass(kw_only=True, unsafe_hash=True)
-class HeldUpright(EnforceableFact):
+class HeldUpright(RobotStateFact, EnforceableFact):
     """
     Whether the body an end effector holds has its z-axis along the z-axis of the world.
 

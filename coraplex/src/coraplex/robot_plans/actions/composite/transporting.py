@@ -13,7 +13,10 @@ from coraplex.datastructures.enums import ReachFraction
 from coraplex.locations.locations import ReachabilityLocation
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
-from coraplex.robot_plans.actions.base import SequentialAction
+from coraplex.facts.robot_posture import AllArmsParked
+from coraplex.plans.contracts import BecomesTrue, Contract
+from coraplex.robot_plans.actions.base import Action, SequentialAction
+from coraplex.robot_plans.contracts import DerivesContractFromSteps
 from coraplex.robot_plans.mixins import (
     HasApproachClearanceParameter,
     HasRetreatDistanceParameter,
@@ -42,7 +45,7 @@ from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class TransportAction(SequentialAction):
+class TransportAction(DerivesContractFromSteps, SequentialAction):
     """
     Picks an object up with one step and puts it down with another.
     """
@@ -109,6 +112,23 @@ class TransportAction(SequentialAction):
             ),
         )
 
+    @property
+    def step_actions(self) -> list[Action]:
+        return [self.pick_up, self.place]
+
+    @property
+    def declared_contract(self) -> Contract:
+        """
+        Differs from :attr:`~coraplex.robot_plans.contracts.DerivesContractFromSteps.declared_contract`
+        in adding that every arm is parked, which the last step makes true.
+        """
+        return Contract.from_sequence(
+            contracts=[
+                super().declared_contract,
+                Contract(effects=[BecomesTrue(fact=AllArmsParked())]),
+            ]
+        )
+
     def create_steps(self) -> list[StatechartNode]:
         return [
             ParkArmsAction(arms=self.robot.all_arms),
@@ -120,7 +140,7 @@ class TransportAction(SequentialAction):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class PickAndPlaceAction(SequentialAction):
+class PickAndPlaceAction(DerivesContractFromSteps, SequentialAction):
     """
     Picks an object up with one step and puts it down with another, without moving the
     base of the robot.
@@ -136,15 +156,16 @@ class PickAndPlaceAction(SequentialAction):
     The step that puts down what :attr:`pick_up` picked up.
     """
 
+    @property
+    def step_actions(self) -> list[Action]:
+        return [self.pick_up, self.place]
+
     def create_steps(self) -> list[StatechartNode]:
-        return [
-            self.pick_up,
-            self.place,
-        ]
+        return self.step_actions
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class MoveAndPlaceAction(SequentialAction):
+class MoveAndPlaceAction(DerivesContractFromSteps, SequentialAction):
     """
     Carries the object upright to where the robot stands, faces the target and places
     the object there.
@@ -190,16 +211,16 @@ class MoveAndPlaceAction(SequentialAction):
             place=PlaceAction(arm=arm, graspable=graspable, goal_pose=goal_pose),
         )
 
+    @property
+    def step_actions(self) -> list[Action]:
+        return [self.carry, self.face_and_look_at, self.place]
+
     def create_steps(self) -> list[StatechartNode]:
-        return [
-            self.carry,
-            self.face_and_look_at,
-            self.place,
-        ]
+        return self.step_actions
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class MoveAndPickUpAction(SequentialAction):
+class MoveAndPickUpAction(DerivesContractFromSteps, SequentialAction):
     """
     Navigates to where the robot stands, faces the object and picks it up.
     """
@@ -298,16 +319,16 @@ class MoveAndPickUpAction(SequentialAction):
             ),
         )
 
+    @property
+    def step_actions(self) -> list[Action]:
+        return [self.navigate, self.face_and_look_at, self.pick_up]
+
     def create_steps(self) -> list[StatechartNode]:
-        return [
-            self.navigate,
-            self.face_and_look_at,
-            self.pick_up,
-        ]
+        return self.step_actions
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class MoveAndOpenAction(SequentialAction):
+class MoveAndOpenAction(DerivesContractFromSteps, SequentialAction):
     """
     Navigates to where the robot stands, faces the handle and opens its container.
     """
@@ -397,9 +418,9 @@ class MoveAndOpenAction(SequentialAction):
             ),
         )
 
+    @property
+    def step_actions(self) -> list[Action]:
+        return [self.navigate, self.face_and_look_at, self.open_container]
+
     def create_steps(self) -> list[StatechartNode]:
-        return [
-            self.navigate,
-            self.face_and_look_at,
-            self.open_container,
-        ]
+        return self.step_actions

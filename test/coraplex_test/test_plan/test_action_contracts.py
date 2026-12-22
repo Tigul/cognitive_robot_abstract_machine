@@ -11,8 +11,9 @@ from dataclasses import dataclass
 
 import pytest
 
-from coraplex.facts.base import EnforceableFact, Fact
+from coraplex.facts.base import EnforceableFact, Fact, RobotStateFact
 from coraplex.plans.contracts import (
+    Contract,
     AddEffect,
     BecomesFalse,
     BecomesTrue,
@@ -38,15 +39,24 @@ from coraplex.robot_plans.actions.composite.tool_based import (
     PouringAction,
     WipingAction,
 )
-from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from coraplex.robot_plans.actions.composite.facing import FaceAndLookAtAction
+from coraplex.robot_plans.actions.composite.transporting import PickAndPlaceAction
+from coraplex.robot_plans.actions.core.navigation import (
+    FaceAtAction,
+    LookAtAction,
+    NavigateAction,
+)
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction, PickUpAction
 from coraplex.robot_plans.actions.core.placing import PlaceAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.contracts import UsesHeldTool
 from coraplex.facts.exceptions import FactAboutOpenObject
+from coraplex.facts.held_upright import HeldUpright
 from coraplex.facts.holding import ContactOnEveryFinger, Holding
+from coraplex.facts.robot_at import RobotAt, RobotFacing
 from coraplex.facts.supported import Supported
 from cramph.composites import Parallel, Sequence
+from giskardpy.motion_statechart.tasks.pointing import Pointing
 from cramph.context import MissingContextExtensionError, StatechartContext
 from cramph.data_types import ObservationStateValue
 from cramph.data_types import LifeCycleValue
@@ -1112,6 +1122,304 @@ def test_a_fact_not_yet_true_does_not_fail_the_enforcing(pr2_apartment_context):
     _, watcher = enforcing_for_ten_ticks(fact=fact, extensions=extensions)
 
     assert watcher.life_cycle_state == LifeCycleValue.NOT_STARTED
+
+
+# %% the contract of actions that follow one another
+
+
+@dataclass(kw_only=True, unsafe_hash=True)
+class ThingAt(RobotStateFact):
+    """
+    A fact about the robot's state, which any later action may change.
+    """
+
+    place: str
+
+    def is_true(self, *, context: StatechartContext) -> bool:
+        return True
+
+
+@dataclass(kw_only=True, unsafe_hash=True)
+class ThingLit(Fact):
+    """
+    A fact about the world, which only an effect on the same fact changes.
+    """
+
+    thing: str
+
+    def is_true(self, *, context: StatechartContext) -> bool:
+        return True
+
+
+def test_a_precondition_an_earlier_action_establishes_is_not_needed_by_the_sequence():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(effects=[BecomesTrue(fact=ThingLit(thing="lamp"))]),
+            Contract(robot_preconditions=[ThingLit(thing="lamp")]),
+        ]
+    )
+
+    assert contract.robot_preconditions == []
+
+
+def test_a_precondition_no_earlier_action_establishes_is_needed_by_the_sequence():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(robot_preconditions=[ThingLit(thing="lamp")]),
+            Contract(effects=[BecomesTrue(fact=ThingLit(thing="lamp"))]),
+        ]
+    )
+
+    assert contract.robot_preconditions == [ThingLit(thing="lamp")]
+
+
+def test_a_precondition_two_actions_share_is_needed_once():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(world_preconditions=[ThingLit(thing="lamp")]),
+            Contract(world_preconditions=[ThingLit(thing="lamp")]),
+        ]
+    )
+
+    assert contract.world_preconditions == [ThingLit(thing="lamp")]
+
+
+def test_an_effect_a_later_action_reverses_is_left_as_the_later_action_has_it():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(effects=[BecomesTrue(fact=ThingLit(thing="lamp"))]),
+            Contract(effects=[BecomesFalse(fact=ThingLit(thing="lamp"))]),
+        ]
+    )
+
+    assert contract.effects == [BecomesFalse(fact=ThingLit(thing="lamp"))]
+
+
+def test_a_fact_about_the_robot_is_dropped_once_a_later_action_has_an_effect():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(effects=[BecomesTrue(fact=ThingAt(place="kitchen"))]),
+            Contract(effects=[BecomesTrue(fact=ThingLit(thing="lamp"))]),
+        ]
+    )
+
+    assert contract.effects == [BecomesTrue(fact=ThingLit(thing="lamp"))]
+
+
+def test_a_fact_about_the_robot_stays_where_a_later_action_has_no_effect():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(effects=[BecomesTrue(fact=ThingAt(place="kitchen"))]),
+            Contract(robot_preconditions=[ThingLit(thing="lamp")]),
+        ]
+    )
+
+    assert contract.effects == [BecomesTrue(fact=ThingAt(place="kitchen"))]
+
+
+def test_the_effects_of_one_action_do_not_undo_each_other():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(
+                effects=[
+                    BecomesTrue(fact=ThingAt(place="kitchen")),
+                    BecomesTrue(fact=ThingLit(thing="lamp")),
+                ]
+            ),
+        ]
+    )
+
+    assert contract.effects == [
+        BecomesTrue(fact=ThingAt(place="kitchen")),
+        BecomesTrue(fact=ThingLit(thing="lamp")),
+    ]
+
+
+def test_a_fact_about_the_world_stays_through_a_later_effect_on_another_fact():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(effects=[BecomesTrue(fact=ThingLit(thing="lamp"))]),
+            Contract(effects=[BecomesTrue(fact=ThingLit(thing="fan"))]),
+        ]
+    )
+
+    assert contract.effects == [
+        BecomesTrue(fact=ThingLit(thing="lamp")),
+        BecomesTrue(fact=ThingLit(thing="fan")),
+    ]
+
+
+def test_a_fact_kept_true_by_one_action_is_not_kept_by_the_sequence():
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(maintained_facts=[FactTrueAtScriptedTicks(truths=(True,))]),
+        ]
+    )
+
+    assert contract.maintained_facts == []
+
+
+def test_a_robot_that_turned_to_face_something_no_longer_stands_as_it_arrived(
+    pr2_apartment_context,
+):
+    world, _, _ = pr2_apartment_context
+    arrival = RobotAt(
+        base_pose=Pose2Dimensional.from_xy_yaw(x=1, y=2, reference_frame=world.root),
+        arrival_threshold=0.01,
+    )
+    facing = RobotFacing(
+        look_target=Pose3Dimensional(reference_frame=world.root), threshold=0.01
+    )
+
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(effects=[BecomesTrue(fact=arrival)]),
+            Contract(effects=[BecomesTrue(fact=facing)]),
+        ]
+    )
+
+    assert contract.effects == [BecomesTrue(fact=facing)]
+
+
+def test_letting_go_of_the_milk_ends_that_it_is_held_upright(pr2_apartment_context):
+    world, robot, _ = pr2_apartment_context
+    milk, _ = milk_and_its_grasp(world=world)
+    end_effector = robot.right_arm.end_effector
+    holding = Holding(end_effector=end_effector, body=milk.root)
+
+    contract = Contract.from_sequence(
+        contracts=[
+            Contract(enforced_facts=[HeldUpright(end_effector=end_effector)]),
+            Contract(effects=[BecomesFalse(fact=holding)]),
+        ]
+    )
+
+    assert contract.effects == [BecomesFalse(fact=holding)]
+
+
+def test_facing_two_equal_targets_is_the_same_statement(pr2_apartment_context):
+    world, _, _ = pr2_apartment_context
+
+    def facing_the_target() -> RobotFacing:
+        return RobotFacing(
+            look_target=Pose3Dimensional.from_xyz_rpy(
+                x=2, y=1, z=1, reference_frame=world.root
+            ),
+            threshold=0.01,
+        )
+
+    assert facing_the_target() == facing_the_target()
+    assert len({facing_the_target(), facing_the_target()}) == 1
+
+
+def test_facing_and_looking_at_a_target_declares_that_the_robot_faces_it(
+    pr2_apartment_context,
+):
+    world, _, _ = pr2_apartment_context
+    target = Pose3Dimensional.from_xyz_rpy(x=2, y=1, z=1, reference_frame=world.root)
+    action = FaceAndLookAtAction(
+        face_at=FaceAtAction(look_target=target),
+        look_at=LookAtAction(look_target=target),
+    )
+
+    assert action.contract == Contract(
+        effects=[
+            BecomesTrue(
+                fact=RobotFacing(look_target=target, threshold=Pointing.threshold)
+            )
+        ]
+    )
+
+
+def pick_and_place_of_the_milk_back(*, robot, milk: Milk, grasp: GraspCandidate):
+    """
+    :return: A pick-and-place of the milk with the right arm that puts it back where it
+        stood.
+    """
+    return PickAndPlaceAction(
+        pick_up=PickUpAction(grasp_candidate=grasp, arm=robot.right_arm),
+        place=PlaceAction(
+            arm=robot.right_arm, graspable=milk, goal_pose=milk.root.global_pose
+        ),
+    )
+
+
+def test_picking_up_and_placing_declares_that_the_milk_is_put_down(
+    pr2_apartment_context,
+):
+    """
+    The hold the pick-up takes is released by the place, which needs nothing before it.
+    """
+    world, robot, _ = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    action = pick_and_place_of_the_milk_back(robot=robot, milk=milk, grasp=grasp)
+
+    assert action.contract == Contract(
+        effects=[
+            BecomesFalse(
+                fact=Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+            ),
+            BecomesTrue(fact=Supported(body=milk.root)),
+        ]
+    )
+
+
+def test_a_place_edit_reaches_the_contract_of_the_pick_and_place_around_it(
+    pr2_apartment_context,
+):
+    world, robot, _ = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    action = pick_and_place_of_the_milk_back(robot=robot, milk=milk, grasp=grasp)
+    action.place.contract_edits = [
+        RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+    ]
+
+    assert BecomesTrue(fact=Supported(body=milk.root)) not in action.contract.effects
+
+
+def test_a_pick_and_place_meets_its_own_contract(pr2_apartment_context):
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    action = pick_and_place_of_the_milk_back(robot=robot, milk=milk, grasp=grasp)
+
+    run_plan(
+        in_front_of_the_counter(robot=robot, world=world, action=action),
+        [*extensions, ContractChecking()],
+    )
+
+    assert all(
+        effect.fact.is_true(context=context_of(world=world))
+        == effect.is_true_afterwards
+        for effect in action.contract.effects
+        if isinstance(effect.fact, Supported)
+    )
+
+
+def test_a_pick_and_place_fails_where_its_own_contract_is_not_met(
+    pr2_apartment_context,
+):
+    """
+    The milk is no longer held once it is put down, so an effect that it is held fails
+    the pick-and-place itself, not one of its steps.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk, grasp = milk_and_its_grasp(world=world)
+    action = pick_and_place_of_the_milk_back(robot=robot, milk=milk, grasp=grasp)
+    action.contract_edits = [
+        AddEffect(
+            effect=BecomesTrue(
+                fact=Holding(end_effector=robot.right_arm.end_effector, body=milk.root)
+            )
+        )
+    ]
+
+    with pytest.raises(EffectNotAchieved) as raised:
+        run_plan(
+            in_front_of_the_counter(robot=robot, world=world, action=action),
+            [*extensions, ContractChecking()],
+        )
+
+    assert raised.value.action is action
 
 
 # %% grounding against the contracts

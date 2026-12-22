@@ -8,6 +8,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 
+from typing_extensions import Self
+
 import krrood.symbolic_math.symbolic_math as sm
 from coraplex.facts.base import EnforceableFact, Fact, ObservableFact, WatchableFact
 from coraplex.plans.exceptions import EffectNotInContract
@@ -50,6 +52,15 @@ class Effect(ABC):
         """
         :return: Whether :attr:`fact` is true once the action succeeded.
         """
+
+    def is_undone_by(self, *, later: Effect) -> bool:
+        """
+        :param later: An effect of an action that ran after the one with this effect.
+        :return: Whether :attr:`fact` is no longer as this effect left it once `later`
+            happened: `later` is about the same fact, or :attr:`fact` may be changed by
+            later actions.
+        """
+        return self.fact == later.fact or self.fact.may_be_changed_by_later_actions
 
 
 @dataclass(kw_only=True)
@@ -110,6 +121,47 @@ class Contract:
     """
     The facts the action changes once it succeeded.
     """
+
+    @classmethod
+    def from_sequence(cls, *, contracts: list[Contract]) -> Self:
+        """
+        :param contracts: The contracts of actions that run one after another.
+        :return: What the whole sequence needs and changes: the preconditions that no
+            earlier action establishes, and the effects that no later action undoes. A
+            later action undoes a fact about the robot's state whenever it has an effect.
+            Maintained facts are not carried over, since each holds only while its own
+            action runs.
+        """
+        world_preconditions: list[Fact] = []
+        robot_preconditions: list[Fact] = []
+        effects: list[Effect] = []
+        for contract in contracts:
+            world_preconditions.extend(
+                fact
+                for fact in contract.world_preconditions
+                if BecomesTrue(fact=fact) not in effects
+                and fact not in world_preconditions
+            )
+            robot_preconditions.extend(
+                fact
+                for fact in contract.robot_preconditions
+                if BecomesTrue(fact=fact) not in effects
+                and fact not in robot_preconditions
+            )
+            effects_of_contract = contract.effects_checked_afterwards
+            effects = [
+                earlier
+                for earlier in effects
+                if not any(
+                    earlier.is_undone_by(later=effect) for effect in effects_of_contract
+                )
+            ]
+            effects.extend(effects_of_contract)
+        return cls(
+            world_preconditions=world_preconditions,
+            robot_preconditions=robot_preconditions,
+            effects=effects,
+        )
 
     @property
     def effects_checked_afterwards(self) -> list[Effect]:

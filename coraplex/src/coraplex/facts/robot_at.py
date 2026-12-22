@@ -1,5 +1,5 @@
 """
-Whether a robot's base stands at a pose on the floor.
+Whether a robot's base stands at a pose on the floor, or faces a target.
 """
 
 from __future__ import annotations
@@ -9,17 +9,18 @@ from dataclasses import dataclass
 import numpy as np
 
 import krrood.symbolic_math.symbolic_math as sm
-from coraplex.facts.base import Fact
+from coraplex.facts.base import RobotStateFact
 from coraplex.plans.context_extensions import RobotAccess
 from cramph.context import StatechartContext
 from krrood_spatial_math.cartesian_frame_3_dimensional import CartesianFrame3Dimensional
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 
-# %% the fact
+# %% facts about the pose of the base
 
 
 @dataclass(kw_only=True, eq=False)
-class RobotAt(Fact):
+class RobotAt(RobotStateFact):
     """
     Whether the base of the robot of the context has arrived at :attr:`base_pose`,
     facing the way the pose's heading gives, as a drive to that pose counts it.
@@ -101,4 +102,92 @@ class RobotAt(Fact):
         return (
             distance_along_floor <= self.arrival_threshold
             and angle_about_vertical <= self.arrival_threshold
+        )
+
+
+@dataclass(kw_only=True, eq=False)
+class RobotFacing(RobotStateFact):
+    """
+    Whether the front of the base of the robot of the context points at
+    :attr:`look_target`, of which only the horizontal position matters.
+
+    Two of these are equal where their targets have equal coordinates, since a pose
+    equals only itself.
+    """
+
+    look_target: Pose3Dimensional
+    """
+    What the front of the base points at.
+    """
+
+    threshold: float
+    """
+    How far, in radians, the front may be turned away from :attr:`look_target` to count
+    as facing it.
+    """
+
+    @property
+    def _identity(
+        self,
+    ) -> tuple[tuple[float, ...], CartesianFrame3Dimensional | None, float]:
+        """
+        :return: What makes this fact the same statement as another: the coordinates and
+            frame of the target, and the threshold.
+        """
+        return (
+            tuple(self.look_target.to_np().flatten().tolist()),
+            self.look_target.reference_frame,
+            self.threshold,
+        )
+
+    def __eq__(self, other: object) -> bool:
+        """
+        :return: Whether `other` is a fact of the same kind with the same target
+            coordinates, frame and threshold.
+        """
+        return isinstance(other, RobotFacing) and self._identity == other._identity
+
+    def __hash__(self) -> int:
+        """
+        :return: The hash of what makes this fact equal to another.
+        """
+        return hash(self._identity)
+
+    def anchored(self, *, context: StatechartContext) -> RobotFacing:
+        """
+        Differs from :meth:`~coraplex.facts.base.Fact.anchored` in expressing
+        :attr:`look_target` in the root of the world, so a target given relative to the
+        robot stays where it was when it was read.
+        """
+        world = context.world
+        if self.look_target.reference_frame in (None, world.root):
+            return self
+        return RobotFacing(
+            look_target=world.transform(
+                spatial_object=self.look_target, target_frame=world.root
+            ),
+            threshold=self.threshold,
+        )
+
+    def is_true(self, *, context: StatechartContext) -> bool:
+        world = context.world
+        mobile_base = context.require_extension(
+            extension_type=RobotAccess
+        ).robot.mobile_base
+        base = mobile_base.drive.child.global_pose
+        target = world.transform(
+            spatial_object=self.look_target, target_frame=world.root
+        )
+        front = base.to_np()[:3, :3] @ mobile_base.forward_axis.to_np()[:3]
+        angle_to_target = np.arctan2(float(target.y - base.y), float(target.x - base.x))
+        angle_of_front = np.arctan2(front[1], front[0])
+        return (
+            abs(
+                float(
+                    sm.shortest_angular_distance(
+                        from_angle=angle_of_front, to_angle=angle_to_target
+                    )
+                )
+            )
+            <= self.threshold
         )

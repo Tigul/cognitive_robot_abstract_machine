@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from coraplex.facts.base import Fact
+from coraplex.facts.base import RobotStateFact
 from cramph.context import StatechartContext
 from giskardpy.motion_statechart.tasks.gripper import MoveGripper
 from semantic_digital_twin.datastructures.robots.gripper_configuration import (
@@ -20,14 +20,12 @@ from semantic_digital_twin.robots.robot_parts import EndEffector
 
 
 @dataclass(kw_only=True, eq=False)
-class GripperConfigured(Fact):
+class GripperConfigured(RobotStateFact):
     """
     Whether the gripper of :attr:`configuration` has reached it, as the motion that
     brings it there counts it: the fingertips of a two-finger gripper stand as far apart
     as the configuration says, the joints of any other hand are at its joint positions.
-
-    Two of these are equal where their configurations ask the same end effector for the
-    same joint positions, since a configuration equals only itself.
+    Two of these are equal where their configurations ask the same joint positions.
     """
 
     configuration: GripperConfiguration

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from coraplex.facts.robot_at import RobotAt
+from coraplex.facts.robot_at import RobotAt, RobotFacing
 from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.exceptions import NoFloorBelowRobot, NotOnASingleLevelException
 from coraplex.robot_plans.actions.core.exceptions import NavigationGoalOutsideFreeSpace
@@ -143,7 +143,7 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class FaceAtAction(ParallelAction, HasLookTargetParameter):
+class FaceAtAction(HasContract, ParallelAction, HasLookTargetParameter):
     """
     Turns the robot's base on the spot until its front faces a target, of which only the
     horizontal position matters.
@@ -151,6 +151,18 @@ class FaceAtAction(ParallelAction, HasLookTargetParameter):
     The base keeps the position it has when the action starts, so the turn is towards
     the target from wherever an earlier action left it.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[
+                BecomesTrue(
+                    fact=RobotFacing(
+                        look_target=self.look_target, threshold=Pointing.threshold
+                    )
+                )
+            ]
+        )
 
     def create_steps(self) -> list[StatechartNode]:
         return [

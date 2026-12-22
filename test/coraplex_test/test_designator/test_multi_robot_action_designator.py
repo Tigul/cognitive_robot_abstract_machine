@@ -17,9 +17,12 @@ from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.exceptions import NoFloorBelowRobot
 from coraplex.facts.held_upright import HeldUpright
 from coraplex.facts.gripper_configured import GripperConfigured
-from coraplex.facts.robot_at import RobotAt
-from coraplex.facts.robot_posture import ArmsParked, TorsoAt
+from coraplex.facts.holding import Holding
+from coraplex.facts.robot_at import RobotAt, RobotFacing
+from coraplex.facts.robot_posture import AllArmsParked, ArmsParked, TorsoAt
+from coraplex.facts.supported import Supported
 from coraplex.plans.contracts import (
+    BecomesFalse,
     BecomesTrue,
     Contract,
     ContractChecking,
@@ -35,7 +38,10 @@ from coraplex.robot_plans.actions.composite.searching import (
     LookAtAndDetectAction,
     SearchAction,
 )
-from coraplex.robot_plans.actions.composite.transporting import MoveAndPlaceAction
+from coraplex.robot_plans.actions.composite.transporting import (
+    MoveAndPickUpAction,
+    MoveAndPlaceAction,
+)
 from coraplex.robot_plans.actions.composite.transporting import TransportAction
 from coraplex.robot_plans.actions.core.container import OpenAction, CloseAction
 from coraplex.robot_plans.actions.core.exceptions import (
@@ -3136,3 +3142,134 @@ def test_a_gripper_is_not_in_the_configuration_it_has_not_been_moved_to(
     )
 
     assert not closed.is_true(context=context)
+
+
+# %% the contract of actions made of actions
+
+
+def test_every_arm_is_parked_once_the_arms_were_parked(
+    multiple_robot_apartment_context,
+) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+
+    run_plan(ParkArmsAction(arms=robot.all_arms), extensions)
+
+    assert AllArmsParked().is_true(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+
+def test_a_robot_that_faces_a_target_with_its_front_has_turned_towards_it(
+    multiple_robot_apartment_context,
+) -> None:
+    world, robot, extensions = multiple_robot_apartment_context
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=0.8, y=0.8, z=0.8, reference_frame=robot.root
+    )
+    context = StatechartContext.with_extensions(world=world, extensions=extensions)
+    facing = RobotFacing(look_target=target, threshold=Pointing.threshold).anchored(
+        context=context
+    )
+    assert not facing.is_true(context=context)
+
+    run_plan(FaceAtAction(look_target=target), extensions)
+
+    assert facing.is_true(context=context)
+
+
+def move_and_place_of_the_held_cup(
+    *, robot: AbstractRobot, cup: Cup, target: Pose3Dimensional
+) -> MoveAndPlaceAction:
+    """
+    :return: A move-and-place of `cup`, held by the left or only arm of `robot`, to
+        `target`, standing a short way ahead.
+    """
+    arm = left_or_only_arm(robot)
+    return MoveAndPlaceAction(
+        carry=CarryAction(planar_goal_pose=pose_ahead(robot), holding_arms=[arm]),
+        face_and_look_at=FaceAndLookAtAction(
+            face_at=FaceAtAction(look_target=target),
+            look_at=LookAtAction(look_target=target),
+        ),
+        place=PlaceAction(arm=arm, graspable=cup, goal_pose=target),
+    )
+
+
+def test_a_move_and_place_needs_the_cup_held_and_leaves_it_put_down(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    What the carry and the turn say about the robot is no longer true after the place.
+    """
+    _, robot, _ = multiple_robot_apartment_context
+    cup = cup_held_upright(robot)
+    target = Pose3Dimensional.from_xyz_rpy(x=0.8, z=0.8, reference_frame=robot.root)
+    holding = Holding(end_effector=left_or_only_arm(robot).end_effector, body=cup.root)
+
+    move_and_place = move_and_place_of_the_held_cup(robot=robot, cup=cup, target=target)
+
+    assert move_and_place.contract == Contract(
+        robot_preconditions=[holding],
+        effects=[
+            BecomesFalse(fact=holding),
+            BecomesTrue(fact=Supported(body=cup.root)),
+        ],
+    )
+
+
+def test_a_move_and_pick_up_only_declares_what_it_holds_since_the_pick_up_may_move_the_base(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    Neither the drive nor the turn is declared: the arm moves the whole body of some
+    robots while it reaches for the object.
+    """
+    _, robot, _ = multiple_robot_apartment_context
+    cup = cup_held_upright(robot)
+    arm = left_or_only_arm(robot)
+    target = Pose3Dimensional.from_xyz_rpy(x=0.8, z=0.8, reference_frame=robot.root)
+    move_and_pick_up = MoveAndPickUpAction(
+        navigate=NavigateAction(planar_goal_pose=pose_ahead(robot)),
+        face_and_look_at=FaceAndLookAtAction(
+            face_at=FaceAtAction(look_target=target),
+            look_at=LookAtAction(look_target=target),
+        ),
+        pick_up=PickUpAction.from_above(graspable=cup, arm=arm),
+    )
+
+    assert move_and_pick_up.contract == Contract(
+        effects=[
+            BecomesTrue(fact=Holding(end_effector=arm.end_effector, body=cup.root))
+        ]
+    )
+
+
+def test_a_transport_ends_with_every_arm_parked_and_needs_nothing_before_it(
+    multiple_robot_apartment_context,
+) -> None:
+    """
+    The pick-up takes the hold the place needs, so the transport needs none.
+    """
+    _, robot, _ = multiple_robot_apartment_context
+    cup = cup_held_upright(robot)
+    arm = left_or_only_arm(robot)
+    target = Pose3Dimensional.from_xyz_rpy(x=0.8, z=0.8, reference_frame=robot.root)
+    transport = TransportAction(
+        pick_up=MoveAndPickUpAction(
+            navigate=NavigateAction(planar_goal_pose=pose_ahead(robot)),
+            face_and_look_at=FaceAndLookAtAction(
+                face_at=FaceAtAction(look_target=target),
+                look_at=LookAtAction(look_target=target),
+            ),
+            pick_up=PickUpAction.from_above(graspable=cup, arm=arm),
+        ),
+        place=move_and_place_of_the_held_cup(robot=robot, cup=cup, target=target),
+    )
+
+    assert transport.contract == Contract(
+        effects=[
+            BecomesFalse(fact=Holding(end_effector=arm.end_effector, body=cup.root)),
+            BecomesTrue(fact=Supported(body=cup.root)),
+            BecomesTrue(fact=AllArmsParked()),
+        ]
+    )

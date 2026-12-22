@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.facts.holding import Holding
+from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.mixins import HasArmParameter, HasGraspCandidateParameter
 
 # %% taking hold
@@ -31,6 +32,35 @@ class TakesHold(HasContract, HasGraspCandidateParameter, HasArmParameter, ABC):
                         body=self.grasp_candidate.graspable.root,
                     )
                 )
+            ]
+        )
+
+
+# %% an action made of actions
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class DerivesContractFromSteps(HasContract, ABC):
+    """
+    An action that runs other actions as its steps and declares what they declare, in the
+    order they run.
+    """
+
+    @property
+    @abstractmethod
+    def step_actions(self) -> list[Action]:
+        """
+        :return: The steps of this action that are actions of their own, in the order
+            they run.
+        """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract.from_sequence(
+            contracts=[
+                step.contract
+                for step in self.step_actions
+                if isinstance(step, HasContract)
             ]
         )
 

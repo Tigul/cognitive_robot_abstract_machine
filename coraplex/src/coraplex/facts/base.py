@@ -44,12 +44,35 @@ class Fact(ABC):
         """
         return self
 
+    @property
+    def may_be_changed_by_later_actions(self) -> bool:
+        """
+        :return: Whether an action that runs after the one that made this fact true may
+            have changed it, without stating so.
+        """
+        return False
+
     @abstractmethod
     def is_true(self, *, context: StatechartContext) -> bool:
         """
         :param context: The context of the statechart the fact is checked in.
         :return: Whether the fact is true as `context` judges it.
         """
+
+
+@dataclass(kw_only=True, eq=False)
+class RobotStateFact(Fact, ABC):
+    """
+    A fact about the state of the robot itself, such as where its base stands or how its
+    arms are posed, which any action that runs afterwards may change.
+    """
+
+    @property
+    def may_be_changed_by_later_actions(self) -> bool:
+        """
+        Differs from :attr:`Fact.may_be_changed_by_later_actions` in being true.
+        """
+        return True
 
 
 @dataclass(kw_only=True, eq=False)
