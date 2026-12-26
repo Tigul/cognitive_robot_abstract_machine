@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, fields
 import numpy as np
 import pytest
 
-from coraplex.datastructures.enums import GraspOutcome
+from coraplex.facts.holding import Holding
 from coraplex.plans.executors import (
     KinematicallySimulatedPlanExecutor,
     PhysicallySimulatedPlanExecutor,
@@ -328,7 +328,7 @@ def test_an_action_declares_no_causal_relations_unless_it_knows_some() -> None:
 def test_a_grasp_holds_its_object_depending_on_where_it_closes_and_the_objects_material() -> (
     None
 ):
-    held = OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD)
+    held = OutcomeEndpoint(outcome=Holding)
 
     assert {
         relation.first.name
@@ -351,7 +351,7 @@ def declared_causes_of_holding(grasp: GraspingAction) -> list[DeclaredCause]:
     return DeclaredCause.from_graph(
         graph=DeclaredCausalGraph.from_statechart(statechart=grasp.statechart),
         effect=DeclaredCausalGraph.variable_of(
-            action=grasp, endpoint=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD)
+            action=grasp, endpoint=OutcomeEndpoint(outcome=Holding)
         ),
     )
 
@@ -377,7 +377,7 @@ def test_the_mass_density_of_the_grasped_object_acts_on_holding_it_through_its_m
         in graph.causes_of(
             effect=DeclaredVariable(
                 action=grasp,
-                endpoint=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+                endpoint=OutcomeEndpoint(outcome=Holding),
             )
         ),
     ) == (["GraspingAction.grasp_candidate.graspable.mass"], True)
@@ -391,7 +391,7 @@ def test_the_same_variable_of_two_grasps_is_two_variables(grasp_of_a_carton) -> 
     )
     statechart.add_node(node=other_grasp)
     graph = DeclaredCausalGraph.from_statechart(statechart=statechart)
-    held = OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD)
+    held = OutcomeEndpoint(outcome=Holding)
 
     assert [
         {
@@ -428,7 +428,7 @@ def test_closing_the_fingers_holds_the_object_depending_on_the_squeeze() -> None
 
     assert (relation.first.name, relation.second) == (
         "MoveFingersToWidthAction.squeeze",
-        OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+        OutcomeEndpoint(outcome=Holding),
     )
 
 
@@ -586,7 +586,7 @@ def test_a_cause_acting_through_another_is_listed_under_it(grasp_of_a_carton) ->
     ]
 
     lines = DeclaredCause.describe_causes_of(
-        effect=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+        effect=OutcomeEndpoint(outcome=Holding),
         causes=diagnosis.declared_causes,
         depth=0,
     )

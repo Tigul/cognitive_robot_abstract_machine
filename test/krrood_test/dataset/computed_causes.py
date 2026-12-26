@@ -88,6 +88,18 @@ class CartonLiftOutcome(StrEnum):
 
 
 @dataclass(kw_only=True)
+class CartonHeld:
+    """
+    The statement that a carton is held.
+    """
+
+    carton: Carton
+    """
+    The carton that is held.
+    """
+
+
+@dataclass(kw_only=True)
 class CartonLiftWithKnownCauses(CartonLift):
     """
     Lifting a carton, declaring with an entity query what decides whether it stays held.

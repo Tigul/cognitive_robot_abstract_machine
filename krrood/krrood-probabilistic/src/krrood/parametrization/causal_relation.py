@@ -298,14 +298,17 @@ class OutcomeEndpoint(CausalEndpoint):
     grasped.
     """
 
-    outcome: StrEnum
+    outcome: StrEnum | type
     """
-    The outcome, a member of the enumeration of the class's outcomes.
+    The outcome: a member of the enumeration of the class's outcomes, or the type of the
+    statements that say whether it came about.
     """
 
     @property
     def name(self) -> str:
-        return self.outcome.value
+        if isinstance(self.outcome, StrEnum):
+            return self.outcome.value
+        return self.outcome.__name__
 
 
 # %% the relation
@@ -369,7 +372,7 @@ class CausalRelation(ClassRelation):
         *,
         class_diagram: ClassDiagram,
         cause: Attribute,
-        effect: Attribute | StrEnum,
+        effect: Attribute | StrEnum | type,
     ) -> CausalRelation:
         """
         :param class_diagram: The diagram holding every class whose field the
@@ -389,11 +392,11 @@ class CausalRelation(ClassRelation):
                 class_diagram=class_diagram, access_path=cause._access_path_
             ),
             effect=(
-                OutcomeEndpoint(outcome=effect)
-                if isinstance(effect, StrEnum)
-                else FieldChainEndpoint.from_access_path(
+                FieldChainEndpoint.from_access_path(
                     class_diagram=class_diagram, access_path=effect._access_path_
                 )
+                if isinstance(effect, Attribute)
+                else OutcomeEndpoint(outcome=effect)
             ),
         )
 

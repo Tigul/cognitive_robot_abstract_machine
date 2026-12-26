@@ -24,7 +24,7 @@ from cramph.data_types import LifeCycleValue
 from cramph.node import StatechartNode
 from cramph.state_history import NodeRun
 from cramph.world_access import WorldAccess
-from coraplex.datastructures.enums import GraspOutcome
+from coraplex.facts.holding import Holding
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction
 from giskardpy.motion_statechart.exceptions import ObjectNotHeldError
 from giskardpy.motion_statechart.monitors.grasp_monitors import HoldingObject
@@ -551,7 +551,7 @@ class GraspDidNotHoldObject(FailureDiagnosis):
                     graph=diagnoser.declared_causal_graph,
                     effect=DeclaredCausalGraph.variable_of(
                         action=grasp,
-                        endpoint=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+                        endpoint=OutcomeEndpoint(outcome=Holding),
                     ),
                 )
             ),
@@ -599,7 +599,7 @@ class GraspDidNotHoldObject(FailureDiagnosis):
         )
         lines.extend(
             DeclaredCause.describe_causes_of(
-                effect=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+                effect=OutcomeEndpoint(outcome=Holding),
                 causes=self.declared_causes,
                 depth=1,
             )

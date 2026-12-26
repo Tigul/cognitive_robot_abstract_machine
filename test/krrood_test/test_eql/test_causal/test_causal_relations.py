@@ -18,6 +18,7 @@ from krrood.entity_query_language.factories import variable
 
 from ...dataset.computed_causes import (
     Carton,
+    CartonHeld,
     CartonLift,
     CartonWithWall,
     CartonLiftOutcome,
@@ -254,6 +255,21 @@ def test_a_relation_between_symbolic_attributes_and_an_outcome(
         lift_diagram.get_wrapped_class(clazz=CartonLift),
         mass_of_the_lifted_carton,
         OutcomeEndpoint(outcome=CartonLiftOutcome.CARTON_STAYED_HELD),
+    )
+
+
+def test_the_effect_of_a_relation_can_be_a_type_of_statement(
+    lift_diagram, mass_of_the_lifted_carton
+):
+    relation = CausalRelation.between(
+        class_diagram=lift_diagram,
+        cause=variable(CartonLift, []).carton.mass,
+        effect=CartonHeld,
+    )
+
+    assert (relation.second, relation.second.name) == (
+        OutcomeEndpoint(outcome=CartonHeld),
+        CartonHeld.__name__,
     )
 
 

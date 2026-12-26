@@ -14,9 +14,9 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 from semantic_digital_twin.robots.robot_parts import Arm
 from krrood_spatial_math.spatial_types import Pose3Dimensional
 
-from coraplex.datastructures.enums import GraspOutcome
 from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.facts.gripper_configured import GripperConfigured
+from coraplex.facts.holding import Holding
 from coraplex.facts.robot_posture import ArmsParked, TorsoAt
 from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.robot_plans.actions.base import (
@@ -145,7 +145,7 @@ class MoveFingersToWidthAction(
             CausalRelation.between(
                 class_diagram=ClassDiagram(classes=[cls]),
                 cause=variable(cls, []).squeeze,
-                effect=GraspOutcome.OBJECT_HELD,
+                effect=Holding,
             )
         ]
 
