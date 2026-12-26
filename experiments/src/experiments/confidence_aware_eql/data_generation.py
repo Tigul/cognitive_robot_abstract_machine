@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from krrood.parametrization.probabilistic_backend import ProbabilisticBackend
 from krrood.entity_query_language.factories import a, an
 from krrood.parametrization.model_registries import DictRegistry
+from krrood.entity_query_language.query.unstated_fields import UnstatedFieldTreatment
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
+from krrood.parametrization.random_variable_generation import RandomVariableGeneration
 from krrood.probabilistic_models.probabilistic_circuit.rx.helper import fully_factorized
 from semantic_digital_twin.world_description.inertial_properties import Inertial
 from semantic_digital_twin.world_description.world_entity import Body
@@ -59,7 +61,12 @@ class MassDistribution:
         """
         query = a(self.object_class)(root=a(Body)(inertial=an(Inertial)(mass=...)))
         query.limit(n=self.number_of_samples)
-        parameters = UnderspecifiedParameters(statement=query)
+        parameters = UnderspecifiedParameters(
+            statement=query,
+            field_generation=RandomVariableGeneration(
+                unstated_field_treatment=UnstatedFieldTreatment.KEEP_DEFAULTS
+            ),
+        )
         [mass_variable] = parameters.variables.values()
 
         circuit = fully_factorized(

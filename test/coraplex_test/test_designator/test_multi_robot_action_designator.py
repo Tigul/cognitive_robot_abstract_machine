@@ -2674,7 +2674,9 @@ def test_a_carry_ends_at_its_goal_with_each_holding_arm_enforced_upright(
         effects=[
             BecomesTrue(
                 fact=RobotAt(
-                    base_pose=carry.planar_goal_pose, arrival_threshold=carry.threshold
+                    base_pose=carry.planar_goal_pose,
+                    position_threshold=carry.position_threshold,
+                    orientation_threshold=carry.orientation_threshold,
                 )
             )
         ],

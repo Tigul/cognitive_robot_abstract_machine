@@ -18,12 +18,14 @@ from coraplex.plans.contracts import (
 )
 from coraplex.plans.failures import EffectNotAchieved
 from coraplex.robot_plans.actions.core.navigation import (
+    DrivesBase,
     NavigateAction,
     PathPlanningNavigateAction,
 )
 from cramph.composites import Sequence
-from cramph.context import StatechartContext
+from cramph.context import ContextExtension, StatechartContext
 from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
+from semantic_digital_twin.world import World
 from ..plan_running import run_plan
 
 # %% fixtures
@@ -56,21 +58,38 @@ def moved_by(
     )
 
 
-def is_at(*, pose: Pose2Dimensional, threshold: float, world, extensions) -> bool:
+def arrival_of(*, action: DrivesBase, pose: Pose2Dimensional) -> RobotAt:
+    """
+    :return: That the robot is at `pose`, within the thresholds of `action`.
+    """
+    return RobotAt(
+        base_pose=pose,
+        position_threshold=action.position_threshold,
+        orientation_threshold=action.orientation_threshold,
+    )
+
+
+def is_at(
+    *,
+    pose: Pose2Dimensional,
+    position_threshold: float = 0.05,
+    orientation_threshold: float = 0.05,
+    world: World,
+    extensions: list[ContextExtension],
+) -> bool:
     """
     :return: Whether the robot of `extensions` counts as at `pose` in `world`.
     """
-    return RobotAt(base_pose=pose, arrival_threshold=threshold).is_true(
+    return RobotAt(
+        base_pose=pose,
+        position_threshold=position_threshold,
+        orientation_threshold=orientation_threshold,
+    ).is_true(
         context=StatechartContext.with_extensions(world=world, extensions=extensions)
     )
 
 
 # %% where the robot counts as at a pose
-
-THRESHOLD = 0.05
-"""
-How close the base has to be to a pose, in meters and in radians, to count as there.
-"""
 
 
 def test_a_robot_standing_at_a_pose_is_at_it(pr2_apartment_context):
@@ -78,33 +97,34 @@ def test_a_robot_standing_at_a_pose_is_at_it(pr2_apartment_context):
 
     assert is_at(
         pose=standing_pose(robot=robot),
-        threshold=THRESHOLD,
         world=world,
         extensions=extensions,
     )
 
 
-def test_a_robot_farther_than_the_threshold_from_a_pose_is_not_at_it(
+def test_a_robot_farther_than_the_position_threshold_from_a_pose_is_not_at_it(
     pr2_apartment_context,
 ):
     world, robot, extensions = pr2_apartment_context
 
     assert not is_at(
-        pose=moved_by(pose=standing_pose(robot=robot), x=2 * THRESHOLD),
-        threshold=THRESHOLD,
+        pose=moved_by(pose=standing_pose(robot=robot), x=0.1),
+        position_threshold=0.05,
+        orientation_threshold=1.0,
         world=world,
         extensions=extensions,
     )
 
 
-def test_a_robot_facing_further_than_the_threshold_from_a_pose_is_not_at_it(
+def test_a_robot_turned_further_than_the_orientation_threshold_from_a_pose_is_not_at_it(
     pr2_apartment_context,
 ):
     world, robot, extensions = pr2_apartment_context
 
     assert not is_at(
-        pose=moved_by(pose=standing_pose(robot=robot), yaw=2 * THRESHOLD),
-        threshold=THRESHOLD,
+        pose=moved_by(pose=standing_pose(robot=robot), yaw=0.1),
+        position_threshold=1.0,
+        orientation_threshold=0.05,
         world=world,
         extensions=extensions,
     )
@@ -122,11 +142,7 @@ def test_driving_names_the_robot_at_its_goal_as_its_effect(pr2_apartment_context
         PathPlanningNavigateAction(planar_goal_pose=goal),
     ]:
         assert action.contract == Contract(
-            effects=[
-                BecomesTrue(
-                    fact=RobotAt(base_pose=goal, arrival_threshold=action.threshold)
-                )
-            ]
+            effects=[BecomesTrue(fact=arrival_of(action=action, pose=goal))]
         )
 
 
@@ -137,8 +153,8 @@ def test_a_drive_leaves_the_robot_at_its_goal(pr2_apartment_context):
 
     run_plan(action, [*extensions, ContractChecking()])
 
-    assert is_at(
-        pose=goal, threshold=action.threshold, world=world, extensions=extensions
+    assert arrival_of(action=action, pose=goal).is_true(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
     )
 
 
@@ -150,9 +166,7 @@ def test_a_drive_that_is_to_end_elsewhere_than_it_does_fails_its_contract(
     action = NavigateAction(planar_goal_pose=goal)
     elsewhere = AddEffect(
         effect=BecomesTrue(
-            fact=RobotAt(
-                base_pose=moved_by(pose=goal, x=1), arrival_threshold=action.threshold
-            )
+            fact=arrival_of(action=action, pose=moved_by(pose=goal, x=1))
         )
     )
     action.contract_edits = [elsewhere]
@@ -166,16 +180,10 @@ def test_a_drive_that_is_not_to_end_at_its_goal_can_drop_that_effect(
 ):
     world, robot, extensions = pr2_apartment_context
     goal = moved_by(pose=standing_pose(robot=robot), x=1)
-    threshold = NavigateAction(planar_goal_pose=goal).threshold
+    arrival = arrival_of(action=NavigateAction(planar_goal_pose=goal), pose=goal)
     drive = a(NavigateAction)(
         planar_goal_pose=variable_from([goal]),
-        contract_edits=[
-            RemoveEffect(
-                effect=BecomesTrue(
-                    fact=RobotAt(base_pose=goal, arrival_threshold=threshold)
-                )
-            )
-        ],
+        contract_edits=[RemoveEffect(effect=BecomesTrue(fact=arrival))],
     )
 
     plan = Sequence(nodes=[drive])
@@ -203,7 +211,6 @@ def test_drives_to_poses_relative_to_the_robot_end_where_each_one_started_from(
 
     assert is_at(
         pose=moved_by(pose=start, x=1.0),
-        threshold=THRESHOLD,
         world=world,
         extensions=extensions,
     )

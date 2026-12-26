@@ -1265,7 +1265,8 @@ def test_a_robot_that_turned_to_face_something_no_longer_stands_as_it_arrived(
     world, _, _ = pr2_apartment_context
     arrival = RobotAt(
         base_pose=Pose2Dimensional.from_xy_yaw(x=1, y=2, reference_frame=world.root),
-        arrival_threshold=0.01,
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
     facing = RobotFacing(
         look_target=Pose3Dimensional(reference_frame=world.root), threshold=0.01

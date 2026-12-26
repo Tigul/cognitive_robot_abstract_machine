@@ -19,6 +19,7 @@ from coraplex.plans.failures import (
     PreconditionNotMet,
 )
 from coraplex.robot_plans.actions.base import Action
+from coraplex.ticked_node import CoraplexTickedNode
 from cramph.composites import Parallel
 from cramph.context import ContextExtension
 from cramph.data_types import LifeCycleValue
@@ -28,7 +29,6 @@ from cramph.node import (
     NodeArtifacts,
     StatechartNode,
 )
-from giskardpy.motion_statechart.graph_node import MotionStatechartNode
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.field_metadata import ParameterizationMetadata
 
@@ -517,7 +517,7 @@ class ContractChecking(ContextExtension):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class FactWatcher(FailsOnObservingFalse, EndedByOwner, MotionStatechartNode, ABC):
+class FactWatcher(CoraplexTickedNode, FailsOnObservingFalse, EndedByOwner, ABC):
     """
     Observes True while :attr:`fact` is not seen false, so the nodes running beside it
     can still reach their goals, and fails on the tick it is seen false.
@@ -575,7 +575,7 @@ class FactStaysTrue(FactWatcher):
 
 
 @dataclass(repr=False, eq=False, kw_only=True)
-class EnforcedFactStaysTrue(Parallel):
+class EnforcedFactStaysTrue(CoraplexTickedNode, Parallel):
     """
     Runs the motion that enforces a fact beside the watcher of that fact, which starts
     once the motion observed True, so the fact may be false until then.

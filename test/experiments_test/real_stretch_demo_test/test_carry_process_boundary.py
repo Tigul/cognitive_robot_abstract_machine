@@ -11,8 +11,8 @@ from cramph.data_types import LifeCycleValue
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
-    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.adapters.ros.world_synchronizer import WorldSynchronizer
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.stretch import Stretch
@@ -58,8 +58,8 @@ def test_a_carry_runs_against_a_controller_in_another_process(
         ros_node=session.node,
     )
     carry = CarryAction(
-        planar_goal_pose=Pose3Dimensional.from_xyz_rpy(
-            x=0.3, reference_frame=stretch.root
+        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
+            x=0.3, y=0.0, yaw=0.0, reference_frame=stretch.root
         ),
         holding_arms=[arm],
     )

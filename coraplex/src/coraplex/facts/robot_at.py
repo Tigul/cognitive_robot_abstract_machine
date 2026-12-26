@@ -34,30 +34,37 @@ class RobotAt(RobotStateFact):
     Where the base stands on the floor and which way the robot faces.
     """
 
-    arrival_threshold: float
+    position_threshold: float
     """
-    How far the base may be from :attr:`base_pose`, in meters and in radians, to count
+    How far the base may be from the position of :attr:`base_pose`, in meters, to count
     as arrived.
+    """
+
+    orientation_threshold: float
+    """
+    How far the base may be turned from the heading of :attr:`base_pose`, in radians, to
+    count as arrived.
     """
 
     @property
     def _identity(
         self,
-    ) -> tuple[tuple[float, ...], CartesianFrame3Dimensional | None, float]:
+    ) -> tuple[tuple[float, ...], CartesianFrame3Dimensional | None, float, float]:
         """
         :return: What makes this fact the same statement as another: the coordinates and
-            frame of the pose, and the threshold.
+            frame of the pose, and the thresholds.
         """
         return (
             tuple(self.base_pose.to_np().tolist()),
             self.base_pose.reference_frame,
-            self.arrival_threshold,
+            self.position_threshold,
+            self.orientation_threshold,
         )
 
     def __eq__(self, other: object) -> bool:
         """
         :return: Whether `other` is a fact of the same kind with the same pose
-            coordinates, frame and threshold.
+            coordinates, frame and thresholds.
         """
         return isinstance(other, RobotAt) and self._identity == other._identity
 
@@ -82,7 +89,8 @@ class RobotAt(RobotStateFact):
                     spatial_object=self.base_pose.pose, target_frame=world.root
                 )
             ),
-            arrival_threshold=self.arrival_threshold,
+            position_threshold=self.position_threshold,
+            orientation_threshold=self.orientation_threshold,
         )
 
     def is_true(self, *, context: StatechartContext) -> bool:
@@ -100,8 +108,8 @@ class RobotAt(RobotStateFact):
             float(sm.shortest_angular_distance(from_angle=base.yaw, to_angle=goal.yaw))
         )
         return (
-            distance_along_floor <= self.arrival_threshold
-            and angle_about_vertical <= self.arrival_threshold
+            distance_along_floor <= self.position_threshold
+            and angle_about_vertical <= self.orientation_threshold
         )
 
 

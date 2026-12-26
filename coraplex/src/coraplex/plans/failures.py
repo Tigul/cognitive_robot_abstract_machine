@@ -353,12 +353,18 @@ class PreconditionNotMet(PlanFailure):
     """
 
     def error_message(self) -> str:
+        """
+        :return: Which action started without which of its preconditions.
+        """
         return (
             f"{self.action.name} started although its precondition "
             f"{type(self.fact).__name__} does not hold."
         )
 
     def suggest_correction(self) -> str:
+        """
+        :return: To establish the precondition first, or to choose another action.
+        """
         return (
             "Bring the fact about before the action starts, or choose another action "
             "for this situation."
@@ -382,6 +388,9 @@ class EffectNotAchieved(PlanFailure):
     """
 
     def error_message(self) -> str:
+        """
+        :return: Which action succeeded without which of its effects.
+        """
         return (
             f"{self.action.name} succeeded, but {type(self.effect.fact).__name__} is "
             f"not {self.effect.is_true_afterwards} afterwards, as its effect "
@@ -389,6 +398,9 @@ class EffectNotAchieved(PlanFailure):
         )
 
     def suggest_correction(self) -> str:
+        """
+        :return: To check what the action was given.
+        """
         return (
             "Check the parameters the action was given, such as a grasp that does not "
             "close on the object."
@@ -407,9 +419,15 @@ class FactBecameFalse(PlanFailure):
     """
 
     def error_message(self) -> str:
+        """
+        :return: Which fact became false.
+        """
         return f"{type(self.fact).__name__} became false while it had to stay true."
 
     def suggest_correction(self) -> str:
+        """
+        :return: To bring the fact about again and retry.
+        """
         return (
             "Bring the fact about again, such as by picking up an object that slipped "
             "out of the gripper, and retry the action."

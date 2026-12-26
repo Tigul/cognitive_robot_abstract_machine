@@ -24,10 +24,8 @@ from krrood.entity_query_language.exceptions import (
 )
 from krrood.entity_query_language.factories import and_, count, entity
 from krrood.parametrization.exceptions import JointQueryAcrossClassesNotSupported
-from krrood.parametrization.parameterizer import (
-    ConditionParameters,
-    UnderspecifiedParameters,
-)
+from krrood.parametrization.model_query_parameters import ConditionParameters
+from krrood.parametrization.parameterizer import UnderspecifiedParameters
 from krrood.parametrization.random_events_translator import (
     WhereExpressionToRandomEventTranslator,
 )
@@ -173,8 +171,8 @@ class Distribution(ProbabilisticQuery):
     """
     The distribution a :class:`~krrood.entity_query_language.query.match.Match`'s
     conditions describe: literal-valued keyword arguments condition the model,
-    ``.where(...)`` conditions truncate it, and underspecified (``...``) fields are its
-    free variables, e.g. ``distribution_of(a(Pick)(arm=0.3, outcome=...))``.
+    ``.where(...)`` conditions truncate it, and the fields it does not state are its
+    free variables, e.g. ``distribution_of(a(Pick)(arm=0.3))``.
     """
 
     match: Match
