@@ -16,6 +16,7 @@ parts:
     - file: designators.md
       sections:
       - file: underspecified_grounding.md
+    - file: action_contracts.md
     - file: parameter_mixins.md
     - file: orm_concept.md
     - file: abstract_robot.md
@@ -39,6 +40,7 @@ parts:
         - file: notebooks/plan
         - file: notebooks/plan_transformations
         - file: notebooks/action_designator
+        - file: notebooks/action_effects
         - file: notebooks/object_designator
         - file: notebooks/location_designator
         - file: notebooks/giskard_goals_in_actions
