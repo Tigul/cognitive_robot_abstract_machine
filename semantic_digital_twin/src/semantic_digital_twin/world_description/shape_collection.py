@@ -13,6 +13,7 @@ import numpy as np
 import numpy.typing as npt
 from PIL import Image
 from trimesh import Trimesh
+from trimesh.ray.ray_triangle import RayMeshIntersector
 from trimesh.util import concatenate
 from trimesh.visual.color import linear_to_srgb, srgb_to_linear, to_float
 from trimesh.visual.base import Visuals
@@ -22,11 +23,13 @@ from typing_extensions import Any, Self, Iterable, Iterator, Generic, TypeVar
 from typing_extensions import TYPE_CHECKING
 
 from krrood.adapters.json_serializer import SubclassJSONSerializer, to_json, from_json
+from krrood.bounds import Bounds
 from krrood.random_events.product_algebra import Event, SimpleEvent
 from semantic_digital_twin.exceptions import MismatchingWorld
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
     Point3Dimensional,
+    Line3Dimensional,
 )
 from semantic_digital_twin.world_description.geometry import (
     Shape,
@@ -243,6 +246,71 @@ class ShapeCollection(SubclassJSONSerializer):
         return Image.fromarray(
             np.round(tinted_texels * np.iinfo(np.uint8).max).astype(np.uint8)
         )
+
+    # %% how wide the shapes are
+
+    def width_along_line(self, *, line: Line3Dimensional) -> float:
+        """
+        :param line: The line, in :attr:`reference_frame`.
+        :return: How wide the shapes are along the line, in metres: through the material
+            its point lies in, else from the first to the last surface on the line,
+            else, where the line misses the shapes, their bounding box seen along it.
+        """
+        stretches = self._material_along_line(line=line)
+        if not stretches:
+            extents = (
+                self.bounding_box_collection_in_frame(
+                    reference_frame=self.reference_frame
+                )
+                .bounding_box()
+                .dimensions
+            )
+            direction = line.direction.to_np()[:3]
+            return float(
+                np.abs(direction) @ np.array(extents) / np.linalg.norm(direction)
+            )
+        for stretch in stretches:
+            if stretch.lower <= 0 <= stretch.upper:
+                return stretch.upper - stretch.lower
+        return stretches[-1].upper - stretches[0].lower
+
+    def _material_along_line(self, *, line: Line3Dimensional) -> list[Bounds[float]]:
+        """
+        :param line: The line, in :attr:`reference_frame`.
+        :return: Where the line runs through material, as distances from its point in
+            ascending order; one stretch over every surface it passes where the surfaces
+            do not enclose a volume along it.
+        """
+        mesh = self.combined_mesh
+        line_point = line.point.to_np()[:3]
+        line_direction = line.direction.to_np()[:3]
+        line_direction = line_direction / np.linalg.norm(line_direction)
+        before_the_mesh = (
+            np.linalg.norm(line_point - mesh.bounds.mean(axis=0)) + mesh.scale
+        )
+        # Embree can leave out one of two close surfaces, so the exact intersector is
+        # used.
+        locations, _, triangles = RayMeshIntersector(mesh).intersects_location(
+            ray_origins=[line_point - before_the_mesh * line_direction],
+            ray_directions=[line_direction],
+        )
+        if len(locations) < 2:
+            return []
+        distances = (locations - line_point) @ line_direction
+        order = np.argsort(distances)
+        distances = distances[order]
+        enters = mesh.face_normals[triangles[order]] @ line_direction < 0
+        solids_entered = np.cumsum(np.where(enters, 1, -1))
+        if solids_entered.min() < 0 or solids_entered[-1] != 0:
+            return [Bounds(lower=float(distances[0]), upper=float(distances[-1]))]
+        leaves_material = np.flatnonzero(solids_entered == 0)
+        enters_material = [0, *(leaves_material[:-1] + 1)]
+        return [
+            Bounds(lower=float(distances[first]), upper=float(distances[last]))
+            for first, last in zip(enters_material, leaves_material)
+        ]
+
+    # %% bounding boxes
 
     def bounding_box_collection_at_origin(
         self, *, origin: HomogeneousTransformationMatrix3Dimensional
