@@ -1,7 +1,7 @@
 ## Plan
-- Contracts for actions on `action-contracts-holds`, then a draft PR.
+- Contracts for actions on `action-contracts-holds`; draft PR Tigul#31, under review by the user.
 
-## Done (nothing pushed; decisions are in the Trilium note "Decisions")
+## Done (pushed to the fork at `f73f1802d5`; decisions are in the Trilium note "Decisions")
 - Facts are plain dataclasses judged by `is_true(context=...)`; edits about an open object are stated as statements.
 - Effects of pick, place, open/close, drives, face, torso, park, `SetGripperAction`; `CarryAction` enforces `HeldUpright`; composites derive theirs from their steps.
 - An enforced fact seen false after it was reached fails as `FactBecameFalse`.
@@ -12,5 +12,5 @@
 
 ## Next
 - Real robot: are contracts of actions Giskard ticks (pick, place) checked? Test a fact lost across two running processes; action-server grippers.
-- Before the draft: update the artifact and the Trilium technical design, describe the API breaks and migration (`GraspOutcome` removed, `width_along_closing_axis` measures the material, `ObjectNotHeld` needs a `fact`; no labels, a workflow sets them).
-- Open: grasps turned 27 degrees or more fail, because the closing goal keeps the planned width and barely presses on the box. On a real robot the model box does not turn with the real one, so the watch still judges by the planned width there. Two PR2 base collision tests (`comes_to_rest_in_front_of_a_wall`) fail with and without this work; not compared with main. Where `Fact` and `Holding` live. Later PR: the `robot` field.
+- Handle the user's review. Before asking others: update the artifact and the Trilium technical design, discuss the API breaks (listed in the PR description) with the code owners.
+- Open: grasps turned 27 degrees or more fail, because the closing goal keeps the planned width and barely presses on the box. On a real robot the model box does not turn with the real one, so the watch still judges by the planned width there. Two PR2 base collision tests (`comes_to_rest_in_front_of_a_wall`) fail on main's code too. Where `Fact` and `Holding` live. Later PR: the `robot` field.
