@@ -19,7 +19,6 @@ from cramph.context import ContextExtension, StatechartContext
 from cramph.node import NodeArtifacts, StatechartNode
 from giskardpy.motion_statechart.monitors.grasp_monitors import SeparationThresholds
 from cramph.data_types import ObservationStateValue
-from krrood_spatial_math.spatial_types import Line3Dimensional
 from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.reasoning.predicates import InContactWith
 from semantic_digital_twin.robots.robot_part_mixins import HasFingers, HasTwoFingers
@@ -247,7 +246,7 @@ class FingertipsAtBodyWidth(HoldingReasoning):
         return self.build_observation_at_width(
             fact=fact,
             world=world,
-            body_width=self.measure_body_width(fact=fact, world=world),
+            body_width=fact.end_effector.fingertips.measure_body_width(body=fact.body),
         )
 
     def create_watcher(self, *, fact: Holding) -> StatechartNode:
@@ -344,23 +343,6 @@ class FingertipsAtBodyWidth(HoldingReasoning):
             )
         )
 
-    @staticmethod
-    def measure_body_width(*, fact: Holding, world: World) -> float:
-        """
-        :param fact: The fact naming the gripper and the body.
-        :param world: The world in the state to measure in.
-        :return: How wide the body is where the fingertips would close on it now, in
-            metres, see :meth:`.ShapeCollection.width_along_line`.
-        """
-        fingertips = fact.end_effector.fingertips
-        body_P_grasp, body_V_closing = (
-            world.transform(target_frame=fact.body, spatial_object=measured)
-            for measured in (fingertips.tool_P_grasp, fingertips.tool_V_finger_to_thumb)
-        )
-        return fact.body.collision.width_along_line(
-            line=Line3Dimensional(point=body_P_grasp, direction=body_V_closing)
-        )
-
 
 # %% watching it by the fingertips
 
@@ -400,8 +382,8 @@ class BodyStaysBetweenFingertips(FactWatcher):
         super().on_start()
         self.context.float_variable_data.set_value(
             expression=self._body_width,
-            value=FingertipsAtBodyWidth.measure_body_width(
-                fact=self.fact, world=self.context.world
+            value=self.fact.end_effector.fingertips.measure_body_width(
+                body=self.fact.body
             ),
         )
 

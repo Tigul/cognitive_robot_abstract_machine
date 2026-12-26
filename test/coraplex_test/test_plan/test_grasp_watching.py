@@ -224,10 +224,12 @@ def test_a_grasp_is_watched_from_its_closing_step_for_its_objects_width(
     assert (
         still_grasping.two_finger_gripper,
         still_grasping.object_width,
+        still_grasping.grasped_body,
         still_grasping.closing_step,
     ) == (
         grasp.arm.end_effector,
         grasp.grasp_candidate.width_along_closing_axis,
+        grasp.grasp_candidate.graspable.root,
         closing_step,
     )
 

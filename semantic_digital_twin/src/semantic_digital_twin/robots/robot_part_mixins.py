@@ -36,6 +36,7 @@ from semantic_digital_twin.datastructures.definitions import (
 from semantic_digital_twin.datastructures.lidar_reading import LidarReading
 from semantic_digital_twin.reasoning.predicates import LeftOf, RightOf
 from krrood_spatial_math.spatial_types import (
+    Line3Dimensional,
     Point3Dimensional,
     Pose3Dimensional,
     Vector3Dimensional,
@@ -65,7 +66,10 @@ if TYPE_CHECKING:
         ActiveConnection1DOF,
     )
     from semantic_digital_twin.world_description.geometry import BoundingBox
-    from semantic_digital_twin.world_description.world_entity import Body
+    from semantic_digital_twin.world_description.world_entity import (
+        Body,
+        KinematicStructureEntity,
+    )
 
 logger = logging.getLogger("semantic_digital_twin")
 
@@ -225,6 +229,39 @@ class Fingertips:
             for tip in self.both
         )
         return thumb.midpoint(other=finger)
+
+    # %% how wide a body is between them
+
+    def measure_body_width(self, *, body: Body) -> float:
+        """
+        :param body: A body with collision geometry.
+        :return: How wide `body` is where the tips would close on it now, in metres, see
+            :meth:`.ShapeCollection.width_along_line`.
+        """
+        body_P_grasp, body_V_closing = (
+            self._world.transform(target_frame=body, spatial_object=measured)
+            for measured in (self.tool_P_grasp, self.closing_axis)
+        )
+        return body.collision.width_along_line(
+            line=Line3Dimensional(point=body_P_grasp, direction=body_V_closing)
+        )
+
+    def closing_line_expression(
+        self, *, reference_frame: KinematicStructureEntity
+    ) -> Line3Dimensional:
+        """
+        :param reference_frame: The frame to express the line in.
+        :return: The line through :attr:`tool_P_grasp` along :attr:`closing_axis`, as
+            expressions of the degrees of freedom between the tips and
+            `reference_frame`.
+        """
+        reference_T_tool = self._world.compose_forward_kinematics_expression(
+            root=reference_frame, tip=self.tool_frame
+        )
+        return Line3Dimensional(
+            point=reference_T_tool @ self.tool_P_grasp_expression,
+            direction=reference_T_tool @ self.closing_axis,
+        )
 
     # %% how wide they stand
 

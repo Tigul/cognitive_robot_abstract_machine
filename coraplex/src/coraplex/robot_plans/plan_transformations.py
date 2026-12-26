@@ -568,6 +568,7 @@ class WatchThatTheGraspHoldsItsObject(PlanTransformation[GraspingAction]):
         still_grasping = StillGrasping.from_closing_step(
             two_finger_gripper=plan_node.arm.end_effector,
             object_width=plan_node.grasp_candidate.width_along_closing_axis,
+            grasped_body=plan_node.grasp_candidate.graspable.root,
             closing_step=CloseFingersToObjectWidth.closing_step(plan_node=plan_node),
         )
         if not still_grasping.tells_holding_from_missing:

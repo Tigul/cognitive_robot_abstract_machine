@@ -618,7 +618,11 @@ def test_a_pick_in_physics_that_closes_beside_the_box_does_not_meet_its_contract
 @pytest.mark.skipif(
     not runs_in_continuous_integration(), reason="MuJoCo tests only run in CI"
 )
-@pytest.mark.parametrize("turn", np.radians([10, 20]), ids=["10_degrees", "20_degrees"])
+@pytest.mark.parametrize(
+    "turn",
+    np.radians([10, 20, 25]),
+    ids=["10_degrees", "20_degrees", "25_degrees"],
+)
 def test_a_gripper_turned_on_the_box_picks_it_up_in_physics(
     physically_simulated_block_context, turn
 ):

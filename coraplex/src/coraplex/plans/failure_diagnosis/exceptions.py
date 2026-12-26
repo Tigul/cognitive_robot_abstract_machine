@@ -586,7 +586,7 @@ class GraspDidNotHoldObject(FailureDiagnosis):
         lines.append(
             f"Fingers         They closed to "
             f"{self.not_held.fingertip_separation * 100:.1f} cm on the "
-            f"{monitor.object_width * 100:.1f} cm wide {held_object}; with nothing "
+            f"{self.not_held.object_width * 100:.1f} cm wide {held_object}; with nothing "
             f"between them they close to {monitor.empty_separation * 100:.1f} cm."
         )
         lines.extend(
