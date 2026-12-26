@@ -369,9 +369,9 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
             node_type=CarryAction,
             build_nodes=lambda world: [
                 CarryAction(
-            planar_goal_pose=_navigate(world).planar_goal_pose,
-            holding_arms=[_arm(world)],
-        )
+                    planar_goal_pose=_navigate(world).planar_goal_pose,
+                    holding_arms=[_arm(world)],
+                )
             ],
         ),
         ActionRoundTripCase(

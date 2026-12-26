@@ -119,15 +119,13 @@ def _place_at(
     robot = robot_of(extensions)
     return a(MoveAndPlaceAction)(
         carry=a(CarryAction)(
-            navigate=a(NavigateAction)(
-                planar_goal_pose=variable(
-                    Pose2Dimensional,
-                    domain=ReachabilityLocation(
-                        target_pose=target,
-                        arm=robot.right_arm,
-                        context=context_of(extensions),
-                    ),
-                )
+            planar_goal_pose=variable(
+                Pose2Dimensional,
+                domain=ReachabilityLocation(
+                    target_pose=target,
+                    arm=robot.right_arm,
+                    context=context_of(extensions),
+                ),
             ),
             holding_arms=[robot.right_arm],
         ),
