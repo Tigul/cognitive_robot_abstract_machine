@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import krrood.symbolic_math.symbolic_math as sm
 from krrood.symbolic_math.symbolic_math import Scalar
 
+from cramph.data_types import LifeCycleValue
 from cramph.node import (
     CancelStatechart,
     EndedByOwner,
@@ -22,8 +23,65 @@ from giskardpy.motion_statechart.exceptions import ObjectNotHeldError
 from giskardpy.motion_statechart.graph_node import MotionStatechartNode
 from giskardpy.motion_statechart.mixins import HasTwoFingerGripperParameter
 from giskardpy.motion_statechart.tasks.gripper import MoveGripper
+from krrood_spatial_math.spatial_types import (
+    Line3Dimensional,
+    Point3Dimensional,
+    Vector3Dimensional,
+)
 from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
+from semantic_digital_twin.world_description.world_entity import Body
+
+# %% where the fingertips tell holding from missing
+
+
+@dataclass(kw_only=True)
+class SeparationThresholds:
+    """
+    The separations of two fingertips that tell an object held from missed or let go,
+    for fingertips that close on nothing to :attr:`empty_separation` and on the object
+    to :attr:`object_width`.
+    """
+
+    object_width: sm.ScalarData
+    """
+    How wide the object is between the fingertips, in metres.
+    """
+
+    empty_separation: sm.ScalarData
+    """
+    How far apart the fingertips stand once closed with nothing between them, in metres.
+    """
+
+    margin_fraction: float = 0.25
+    """
+    How close to :attr:`empty_separation` the fingertips must come for the object to
+    count as not held, and how far past :attr:`object_width` they must open for it to
+    count as let go, as a fraction of the gap between the two.
+    """
+
+    @property
+    def margin(self) -> sm.ScalarData:
+        """
+        :return: :attr:`margin_fraction` of the gap between :attr:`empty_separation` and
+            :attr:`object_width`, in metres.
+        """
+        return self.margin_fraction * (self.object_width - self.empty_separation)
+
+    @property
+    def missed_below(self) -> sm.ScalarData:
+        """
+        :return: The separation under which the fingertips closed on nothing.
+        """
+        return self.empty_separation + self.margin
+
+    @property
+    def let_go_above(self) -> sm.ScalarData:
+        """
+        :return: The separation over which the fingertips opened past the object.
+        """
+        return self.object_width + self.margin
+
 
 # %% watching a grasp
 
@@ -45,7 +103,14 @@ class StillGrasping(
 
     object_width: float
     """
-    How wide the grasped object is between the fingertips, in metres.
+    How wide the grasped object was between the fingertips when its grasp was planned,
+    in metres.
+    """
+
+    grasped_body: Body | None = None
+    """
+    The body of the grasped object, whose width is measured between the fingertips once
+    they closed, as closing may turn it; None where only :attr:`object_width` is known.
     """
 
     closing_step: StatechartNode
@@ -59,12 +124,121 @@ class StillGrasping(
     nothing between them, in metres.
     """
 
-    separation_margin_fraction: float = 0.25
+    separation_margin_fraction: float = SeparationThresholds.margin_fraction
     """
     How close to :attr:`empty_separation` the fingertips must come for the object to
     count as not held, and how far past :attr:`object_width` they must open for it to
     count as let go, as a fraction of the gap between the two.
     """
+
+    _width_when_closed: sm.FloatVariable = field(init=False, repr=False)
+    """
+    How wide the grasped object was between the fingertips when they last closed on it,
+    in metres.
+    """
+
+    _compiled_closing_line: sm.CompiledFunction | None = field(
+        init=False, repr=False, default=None
+    )
+    """
+    The point and then the direction of the line the fingers close along, in
+    :attr:`grasped_body`, read from the world's positions in place; None without it.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Creates the variable :attr:`thresholds` are expressed over.
+        """
+        super().__post_init__()
+        self._width_when_closed = sm.FloatVariable(
+            name=f"{self.name}/width_when_closed"
+        )
+
+    def set_up(self) -> None:
+        """
+        Registers the variable :attr:`thresholds` are expressed over.
+        """
+        super().set_up()
+        self.context.float_variable_data.register_expression(
+            expression=self._width_when_closed
+        )
+
+    def on_start(self) -> None:
+        """
+        Judges the grasp by :attr:`object_width` until the fingers close on the object.
+        """
+        super().on_start()
+        self._set_width_when_closed(width=self.object_width)
+
+    def on_tick(self) -> None:
+        """
+        Measures the grasped object while :attr:`closing_step` runs, so that its width
+        is known in the tick in which that step succeeds.
+        """
+        if self.closing_step.life_cycle_state == LifeCycleValue.RUNNING:
+            self._set_width_when_closed(width=self._width_between_fingertips())
+
+    @property
+    def width_when_closed(self) -> float:
+        """
+        :return: The width the grasp is judged by, in metres.
+        """
+        return float(self._width_when_closed.resolve())
+
+    def _compile_closing_line(self) -> None:
+        """
+        Compiles the line the fingers close along, as composing it anew on every tick
+        takes a considerable part of a control cycle.
+        """
+        line = self.two_finger_gripper.fingertips.closing_line_expression(
+            reference_frame=self.grasped_body
+        )
+        world_state = self.context.world.state
+        self._compiled_closing_line = sm.Vector(
+            [
+                line.point.x,
+                line.point.y,
+                line.point.z,
+                line.direction.x,
+                line.direction.y,
+                line.direction.z,
+            ]
+        ).compile(
+            parameters=sm.VariableParameters.from_lists(
+                world_state.position_float_variables
+            ),
+            sparse=False,
+        )
+        self._compiled_closing_line.bind_args_to_memory_view(
+            arg_idx=0, numpy_array=world_state.positions
+        )
+
+    def _set_width_when_closed(self, *, width: float) -> None:
+        """
+        :param width: The width to judge the grasp by, in metres.
+        """
+        self.context.float_variable_data.set_value(
+            expression=self._width_when_closed, value=width
+        )
+
+    def _width_between_fingertips(self) -> float:
+        """
+        :return: How wide :attr:`grasped_body` is between the fingertips now, if fingers
+            sent to :attr:`empty_separation` can have stopped on it and it is narrower
+            than planned, else :attr:`object_width`.
+        """
+        if self.grasped_body is None:
+            return self.object_width
+        closing_line = self._compiled_closing_line.evaluate()
+        measured = self.grasped_body.collision.width_along_line(
+            line=Line3Dimensional(
+                point=Point3Dimensional(*closing_line[:3]),
+                direction=Vector3Dimensional(*closing_line[3:]),
+            )
+        )
+        if self.empty_separation < measured < self.object_width:
+            return measured
+        return self.object_width
 
     @classmethod
     def from_closing_step(
@@ -73,6 +247,7 @@ class StillGrasping(
         two_finger_gripper: HasTwoFingers,
         object_width: float,
         closing_step: StatechartNode,
+        grasped_body: Body | None = None,
     ) -> StillGrasping:
         """
         :return: A monitor of the grasp `closing_step` closes, its fingertips closed on
@@ -91,6 +266,7 @@ class StillGrasping(
         return cls(
             two_finger_gripper=two_finger_gripper,
             object_width=object_width,
+            grasped_body=grasped_body,
             closing_step=closing_step,
             empty_separation=max(commanded, fully_closed),
         )
@@ -107,27 +283,40 @@ class StillGrasping(
     def separation_margin(self) -> float:
         """
         :return: :attr:`separation_margin_fraction` of the gap between
-            :attr:`empty_separation` and :attr:`object_width`, in metres.
+            :attr:`empty_separation` and :attr:`width_when_closed`, in metres.
         """
-        return self.separation_margin_fraction * (
-            self.object_width - self.empty_separation
+        return float(self.thresholds.margin.evaluate().item())
+
+    @property
+    def thresholds(self) -> SeparationThresholds:
+        """
+        :return: The separations at which this monitor tells the object held, missed or
+            let go, as expressions of the width the grasp is judged by.
+        """
+        return SeparationThresholds(
+            object_width=self._width_when_closed,
+            empty_separation=self.empty_separation,
+            margin_fraction=self.separation_margin_fraction,
         )
 
     def build_artifacts(self) -> NodeArtifacts:
         """
-        :return: Artifacts observing, once :attr:`closing_step` succeeded, ``False``
-            while the fingertips stand within :attr:`separation_margin` above
-            :attr:`empty_separation`, ``True`` while they stand that much wider than
-            :attr:`object_width`, and unknown otherwise.
+        :return: Artifacts observing, once :attr:`closing_step` succeeded, ``False`` while
+            the fingertips stand under :attr:`SeparationThresholds.missed_below`, ``True``
+            while they stand over :attr:`SeparationThresholds.let_go_above`, and unknown
+            otherwise.
         """
+        if self.grasped_body is not None:
+            self._compile_closing_line()
         separation = self.two_finger_gripper.fingertips.separation_expression
+        thresholds = self.thresholds
         grasp_state = sm.if_less(
             separation,
-            self.empty_separation + self.separation_margin,
+            thresholds.missed_below,
             Scalar.const_false(),
             sm.if_greater(
                 separation,
-                self.object_width + self.separation_margin,
+                thresholds.let_go_above,
                 Scalar.const_true(),
                 Scalar.const_trinary_unknown(),
             ),
@@ -172,8 +361,7 @@ class HoldingObject(MotionStatechartNode, SucceedsOnObservingTrue):
     def build_artifacts(self) -> NodeArtifacts:
         """
         :return: Artifacts observing ``True`` once the fingertips stand at least
-            :attr:`StillGrasping.separation_margin` above
-            :attr:`StillGrasping.empty_separation` after the closing step succeeded.
+            :attr:`SeparationThresholds.missed_below` after the closing step succeeded.
         """
         watch = self.still_grasping
         return NodeArtifacts(
@@ -183,7 +371,7 @@ class HoldingObject(MotionStatechartNode, SucceedsOnObservingTrue):
                         watch.closing_step.is_succeeded,
                         sm.if_less(
                             watch.two_finger_gripper.fingertips.separation_expression,
-                            watch.empty_separation + watch.separation_margin,
+                            watch.thresholds.missed_below,
                             Scalar.const_trinary_unknown(),
                             Scalar.const_true(),
                         ),
@@ -219,4 +407,5 @@ class CancelBecauseObjectNotHeld(GiskardTickedCancel):
         return ObjectNotHeldError(
             still_grasping=self.still_grasping,
             fingertip_separation=self.still_grasping.two_finger_gripper.fingertips.separation,
+            object_width=self.still_grasping.width_when_closed,
         )

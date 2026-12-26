@@ -42,6 +42,7 @@ except ImportError:
     Garmi = None
 from semantic_digital_twin.robots.franka_mobile_fr3_duo import FrankaMobileFR3Duo
 
+from .resting_poses import resting_height
 from .sampling import SAMPLING_SEED
 
 try:
@@ -714,7 +715,13 @@ def _apartment_world_setup():
     apartment_world.merge_world_at_pose(
         other=milk_world,
         pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=2.37, y=2, z=1.05, reference_frame=apartment_world.root
+            x=2.37,
+            y=2,
+            z=resting_height(
+                body=milk_world.root,
+                surface=apartment_world.get_body_by_name(name="island_countertop"),
+            ),
+            reference_frame=apartment_world.root,
         ),
     )
     apartment_world.merge_world_at_pose(

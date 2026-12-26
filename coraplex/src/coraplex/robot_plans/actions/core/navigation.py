@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from coraplex.facts.robot_at import RobotAt, RobotFacing
+from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.exceptions import NoFloorBelowRobot, NotOnASingleLevelException
 from coraplex.robot_plans.actions.core.exceptions import NavigationGoalOutsideFreeSpace
 from cramph.node import StatechartNode
@@ -62,10 +64,16 @@ from semantic_digital_twin.world_description.kinematic_chain import KinematicCha
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class DrivesBase(
-    Action, HasPositionThresholdParameter, HasOrientationThresholdParameter, ABC
+    HasContract,
+    Action,
+    HasPositionThresholdParameter,
+    HasOrientationThresholdParameter,
+    HasPlanarGoalPoseParameter,
+    ABC,
 ):
     """
-    Base class for the actions that move the robot's base to a pose.
+    Base class for the actions that move the robot's base to a pose on the floor, which
+    end with the robot there.
     """
 
     position_threshold: float = DifferentialDriveBaseGoal.position_threshold
@@ -88,9 +96,23 @@ class DrivesBase(
     the plan transformations configuring the action.
     """
 
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[
+                BecomesTrue(
+                    fact=RobotAt(
+                        base_pose=self.planar_goal_pose,
+                        position_threshold=self.position_threshold,
+                        orientation_threshold=self.orientation_threshold,
+                    )
+                )
+            ]
+        )
+
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class NavigateAction(DrivesBase, GoalAction, HasPlanarGoalPoseParameter):
+class NavigateAction(DrivesBase, GoalAction):
     """
     Navigates the Robot to a position.
     """
@@ -137,14 +159,26 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class FaceAtAction(ParallelAction, HasLookTargetParameter):
+class FaceAtAction(HasContract, ParallelAction, HasLookTargetParameter):
     """
-    Turns the robot's base on the spot until its front faces a target, of which only
-    the horizontal position matters.
+    Turns the robot's base on the spot until its front faces a target, of which only the
+    horizontal position matters.
 
     The base keeps the position it has when the action starts, so the turn is towards
     the target from wherever an earlier action left it.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[
+                BecomesTrue(
+                    fact=RobotFacing(
+                        look_target=self.look_target, threshold=Pointing.threshold
+                    )
+                )
+            ]
+        )
 
     def create_steps(self) -> list[StatechartNode]:
         return [
@@ -179,9 +213,7 @@ class FaceAtAction(ParallelAction, HasLookTargetParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class PathPlanningNavigateAction(
-    DrivesBase, SequentialAction, HasPlanarGoalPoseParameter
-):
+class PathPlanningNavigateAction(DrivesBase, SequentialAction):
     """
     Navigates the robot to a pose along a path through the environment's free space.
 
@@ -204,14 +236,18 @@ class PathPlanningNavigateAction(
     """
 
     def create_steps(self) -> list[StatechartNode]:
+        *legs, target = self._path()
         return [
             self.base_goal_type.moving_base_of(
                 robot=self.robot,
-                goal_pose=waypoint.pose,
+                goal_pose=goal_pose,
                 position_threshold=self.position_threshold,
                 orientation_threshold=self.orientation_threshold,
             )
-            for waypoint in self._path()
+            for goal_pose in [
+                *[leg.pose for leg in legs],
+                self.robot.mobile_base.pose_facing(heading=target),
+            ]
         ]
 
     @property
@@ -265,15 +301,9 @@ class PathPlanningNavigateAction(
         """
         The poses the robot drives to, one per leg of the path.
 
-        Each pose faces the waypoint after it, so no leg begins by turning. The first
-        waypoint is left out, and the last pose is the requested target.
-
-        .. note::
-            The orientation aims the base's x-axis, which is the axis a drive travels
-            along, rather than the base's
-            :attr:`~semantic_digital_twin.robots.robot_parts.MobileBase.forward_axis`.
-            The two differ on a base whose front is not its direction of travel, and it
-            is travel that these orientations exist to line up.
+        Each pose but the last aims the base's x-axis, the axis a drive travels along,
+        at the waypoint after it. The first waypoint is left out, and the last pose is
+        the requested target.
 
         :return: The poses to drive to, in order.
         """
@@ -295,8 +325,8 @@ class PathPlanningNavigateAction(
         The points the robot travels through to get from where it stands to the target.
 
         :return: The path through the space the base keeps :attr:`obstacle_clearance`
-            in, beginning at the free point of it nearest the robot's own position, which
-            is that position where it is free, and ending at the target's.
+            in, beginning at the free point of it nearest the robot's own position,
+            which is that position where it is free, and ending at the target's.
         :raises NavigationGoalOutsideFreeSpace: If the base cannot stand at the target.
         """
         navigable_space = self._floor.navigable_space(

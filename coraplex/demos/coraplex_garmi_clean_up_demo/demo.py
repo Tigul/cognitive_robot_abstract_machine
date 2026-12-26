@@ -27,7 +27,9 @@ from enum import Enum, StrEnum
 
 
 from coraplex.demonstrations import RobotDemonstration
+from coraplex.facts.supported import Supported
 from coraplex.plans.context_extensions import RobotAccess
+from coraplex.plans.contracts import BecomesTrue, RemoveEffect
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor, PlanExecutor
 from coraplex.querying.grasp_closeness import GraspsByCloseness
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
@@ -608,6 +610,11 @@ class GarmiCleanUpDemonstration(RobotDemonstration):
                 graspable=milk,
                 goal_pose=milk_in_drawer,
                 retreat_distance=HandDistance.MILK_ABOVE_DRAWER_BEFORE_PLACING.value,
+                # The hand lets go just above the bottom plate, see MILK_IN_DRAWER, and
+                # only a robot whose milk can fall sees it land.
+                contract_edits=[
+                    RemoveEffect(effect=BecomesTrue(fact=Supported(body=milk.root)))
+                ],
             ),
             MoveBranch(branch_root=milk.root, new_parent=storage_drawer),
         ]

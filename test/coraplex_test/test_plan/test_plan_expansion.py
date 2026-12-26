@@ -46,6 +46,7 @@ from semantic_digital_twin.world_description.geometry import VolumetricBoundingB
 
 from ..conftest import expand, motion_nodes_of, tool_center_point_goal
 from cramph.exceptions import PlanCancelled
+from ...resting_poses import resting_height
 from ...plan_running import (
     context_of,
     run_plan,
@@ -321,17 +322,19 @@ def test_a_transport_runs_with_its_underspecified_steps(
     pr2_apartment_context, rclpy_node
 ) -> None:
     world, view, extensions = pr2_apartment_context
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
+    on_the_countertop = resting_height(
+        body=milk.root, surface=world.get_body_by_name(name="island_countertop")
+    )
 
     plan = Sequence(
         nodes=[
             MoveTorsoAction(torso_state=TorsoState.HIGH),
             ParkArmsAction(arms=view.all_arms),
             TransportAction.from_graspable_by_closest_grasps(
-                graspable=world.get_semantic_annotations_by_type(
-                    semantic_annotation_type=Milk
-                )[0],
+                graspable=milk,
                 goal_pose=Pose3Dimensional.from_xyz_rpy(
-                    x=2.37, y=2.5, z=1.05, reference_frame=world.root
+                    x=2.37, y=2.5, z=on_the_countertop, reference_frame=world.root
                 ),
                 arm=view.right_arm,
                 context=context_of(extensions),

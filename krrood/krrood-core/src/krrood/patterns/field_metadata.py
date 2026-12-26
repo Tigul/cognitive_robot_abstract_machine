@@ -1,3 +1,7 @@
+"""
+Metadata that marks what a dataclass field is for, read back from the field.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, is_dataclass
@@ -58,4 +62,17 @@ class JSONMetadata(FieldMetadata):
     serialize: bool = True
     """
     Whether the field should be serialized to JSON.
+    """
+
+
+@dataclass(kw_only=True)
+class ParameterizationMetadata(FieldMetadata):
+    """
+    How a parameterizer of an underspecified statement treats a field.
+    """
+
+    parameterize: bool = True
+    """
+    Whether a model of the class describes the field. A field no model describes keeps
+    the value a statement states, which no model is conditioned on.
     """

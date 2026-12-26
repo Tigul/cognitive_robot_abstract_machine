@@ -14,8 +14,11 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 from semantic_digital_twin.robots.robot_parts import Arm
 from krrood_spatial_math.spatial_types import Pose3Dimensional
 
-from coraplex.datastructures.enums import GraspOutcome
 from coraplex.datastructures.trajectory import PoseTrajectory
+from coraplex.facts.gripper_configured import GripperConfigured
+from coraplex.facts.holding import Holding
+from coraplex.facts.robot_posture import ArmsParked, TorsoAt
+from coraplex.plans.contracts import BecomesTrue, Contract, HasContract
 from coraplex.robot_plans.actions.base import (
     GoalAction,
     ParallelAction,
@@ -58,10 +61,16 @@ from semantic_digital_twin.world_description.kinematic_chain import KinematicCha
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
+class MoveTorsoAction(HasContract, SequentialAction, HasTorsoStateParameter):
     """
     Move the torso of the robot up and down.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[BecomesTrue(fact=TorsoAt(torso_state=self.torso_state))]
+        )
 
     def create_steps(self) -> list[StatechartNode]:
         joint_state = self.robot.get_torso().get_joint_state_by_type(
@@ -71,10 +80,22 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class SetGripperAction(OperatesGripper, GoalAction, HasGripperConfigurationParameter):
+class SetGripperAction(
+    HasContract, OperatesGripper, GoalAction, HasGripperConfigurationParameter
+):
     """
     Moves a gripper to the given configuration.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(
+            effects=[
+                BecomesTrue(
+                    fact=GripperConfigured(configuration=self.gripper_configuration)
+                )
+            ]
+        )
 
     def create_goal(self) -> StatechartNode:
         return self.gripper_goal_type.create_gripper_goal(
@@ -124,7 +145,7 @@ class MoveFingersToWidthAction(
             CausalRelation.between(
                 class_diagram=ClassDiagram(classes=[cls]),
                 cause=variable(cls, []).squeeze,
-                effect=GraspOutcome.OBJECT_HELD,
+                effect=Holding,
             )
         ]
 
@@ -147,7 +168,7 @@ class MoveFingersToWidthAction(
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class ParkArmsAction(ParallelAction, HasMaxJointVelocityParameter):
+class ParkArmsAction(HasContract, ParallelAction, HasMaxJointVelocityParameter):
     """
     Park the arms of the robot.
     """
@@ -156,6 +177,10 @@ class ParkArmsAction(ParallelAction, HasMaxJointVelocityParameter):
     """
     The arms that should be parked.
     """
+
+    @property
+    def declared_contract(self) -> Contract:
+        return Contract(effects=[BecomesTrue(fact=ArmsParked(arms=tuple(self.arms)))])
 
     def create_steps(self) -> list[StatechartNode]:
         park_state = self.park_joint_state()

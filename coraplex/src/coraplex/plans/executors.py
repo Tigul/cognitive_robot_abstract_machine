@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 
 from rclpy.node import Node
@@ -32,6 +32,13 @@ from coraplex.plans.failures import (
 from coraplex.plans.plan_transformation import PlanRewriting, PlanTransformation
 from coraplex.plans.underspecified import UnderspecifiedChildChooser
 from coraplex.robot_plans.actions.base import Action
+from coraplex.facts.holding import (
+    ContactOnEveryFinger,
+    FingertipsAtBodyWidth,
+    Holding,
+)
+from coraplex.plans.contracts import ContractChecking
+from coraplex.robot_plans.actions.core.pick_up import GraspingAction
 from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
@@ -376,7 +383,7 @@ class PlanExecutor(Executor, ABC):
             )
         except ObjectNotHeldError as not_held:
             return PlanOutcome.failed_by(
-                failure=ObjectNotHeld(not_held=not_held), cause=not_held
+                failure=self._lost_hold(not_held=not_held), cause=not_held
             )
         except InfeasibleException as infeasibility:
             return PlanOutcome.failed_by(
@@ -386,6 +393,33 @@ class PlanExecutor(Executor, ABC):
         except PlanFailure as failure:
             return PlanOutcome(failure=failure)
         return PlanOutcome(failure=self._failure_of_plan())
+
+    def _lost_hold(self, *, not_held: ObjectNotHeldError) -> ObjectNotHeld:
+        """
+        Also records the loss in the history of the context's
+        :class:`~coraplex.plans.contracts.ContractChecking`, if it has one.
+
+        :param not_held: What the motion reported, naming a copy of its monitor where
+            another process ticked it.
+        :return: The failure of the plan, naming the monitor in this statechart.
+        :raises ObjectNotHeldError: If the monitor watches no grasp of the plan.
+        """
+        monitor = self.statechart.get_node_by_id(
+            node_id=not_held.still_grasping._node_id
+        )
+        grasp = GraspingAction.enclosing_action_of(node=monitor.closing_step)
+        if grasp is None:
+            raise not_held
+        holding = Holding(
+            end_effector=monitor.two_finger_gripper,
+            body=grasp.grasp_candidate.graspable.root,
+        )
+        checking = self.context.get_extension(extension_type=ContractChecking)
+        if checking is not None:
+            checking.history.record_loss(fact=holding, tick=self.context.tick_count)
+        return ObjectNotHeld(
+            fact=holding, not_held=replace(not_held, still_grasping=monitor)
+        )
 
     @abstractmethod
     def _run(self) -> None:
@@ -565,6 +599,56 @@ class SimulatedPlanExecutor(PlanExecutor, StatechartExecutor, ABC):
 
 
 @dataclass(kw_only=True)
+class FingertipJudgingPlanExecutor(PlanExecutor, ABC):
+    """
+    Executes plans whose grippers stop on what they close on, so where the fingertips
+    stop tells a hold from a miss.
+
+    Unless one is given, a :class:`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`
+    is put first in :attr:`plan_adaptations` that squeezes by the
+    :attr:`~semantic_digital_twin.robots.robot_part_mixins.HasTwoFingers.squeeze` of the
+    robot's two-finger grippers, and holding is judged by
+    :class:`~coraplex.facts.holding.FingertipsAtBodyWidth`.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Extends :meth:`PlanExecutor.__post_init__` by putting a
+        :class:`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`
+        first in :attr:`plan_adaptations`, unless one is there.
+        """
+        if not any(
+            isinstance(adaptation, CloseFingersToObjectWidth)
+            for adaptation in self.plan_adaptations
+        ):
+            self.plan_adaptations = [
+                CloseFingersToObjectWidth(squeeze=self._squeeze_of_the_grippers()),
+                *self.plan_adaptations,
+            ]
+        super().__post_init__()
+
+    def default_context_extensions(self) -> list[ContextExtension]:
+        """
+        Differs from :meth:`PlanExecutor.default_context_extensions` in also judging
+        holding by :class:`~coraplex.facts.holding.FingertipsAtBodyWidth`.
+        """
+        return [*super().default_context_extensions(), FingertipsAtBodyWidth()]
+
+    def _squeeze_of_the_grippers(self) -> float:
+        """
+        :return: The squeeze the two-finger grippers of the robot in :attr:`context`
+            name, or the default one where it has none.
+        """
+        robot = self.context.require_extension(extension_type=RobotAccess).robot
+        [squeeze] = {
+            arm.end_effector.squeeze
+            for arm in robot.all_arms
+            if isinstance(arm.end_effector, HasTwoFingers)
+        } or {HasTwoFingers.squeeze}
+        return squeeze
+
+
+@dataclass(kw_only=True)
 class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     """
     Ticks the plan's statechart in a world whose state follows every command exactly,
@@ -582,9 +666,19 @@ class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     def create_qp_controller_config(self) -> QPControllerConfig:
         return QPControllerConfig.create_with_fast_simulation_defaults()
 
+    def default_context_extensions(self) -> list[ContextExtension]:
+        """
+        Differs from :meth:`PlanExecutor.default_context_extensions` in also judging
+        holding by :class:`~coraplex.facts.holding.ContactOnEveryFinger`, since the
+        fingers pass through what they close on.
+        """
+        return [*super().default_context_extensions(), ContactOnEveryFinger()]
+
 
 @dataclass(kw_only=True)
-class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
+class PhysicallySimulatedPlanExecutor(
+    FingertipJudgingPlanExecutor, SimulatedPlanExecutor
+):
     """
     Ticks the plan's statechart against a physically simulated world, whose servos take
     every command as their set point while the physics advances one control period
@@ -614,44 +708,18 @@ class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     )
     """
     The plan transformations adapting every plan to being performed in physics.
-
-    Unless one is given, a :class:`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`
-    is put first that squeezes by the
-    :attr:`~semantic_digital_twin.robots.robot_part_mixins.HasTwoFingers.squeeze` of the
-    robot's two-finger grippers.
     """
 
     def __post_init__(self) -> None:
         self.pacer = SteppedSimulationPacer(simulation=self.simulation)
-        if not any(
-            isinstance(adaptation, CloseFingersToObjectWidth)
-            for adaptation in self.plan_adaptations
-        ):
-            self.plan_adaptations = [
-                CloseFingersToObjectWidth(squeeze=self._squeeze_of_the_grippers()),
-                *self.plan_adaptations,
-            ]
         super().__post_init__()
-
-    def _squeeze_of_the_grippers(self) -> float:
-        """
-        :return: The squeeze the two-finger grippers of the robot in :attr:`context`
-            name, or the default one where it has none.
-        """
-        robot = self.context.require_extension(extension_type=RobotAccess).robot
-        [squeeze] = {
-            arm.end_effector.squeeze
-            for arm in robot.all_arms
-            if isinstance(arm.end_effector, HasTwoFingers)
-        } or {HasTwoFingers.squeeze}
-        return squeeze
 
     def create_qp_controller_config(self) -> QPControllerConfig:
         return QPControllerConfig.create_with_physical_simulation_defaults()
 
 
 @dataclass(kw_only=True)
-class RealRobotPlanExecutor(PlanExecutor, InitiatingStatechartExecutor):
+class RealRobotPlanExecutor(FingertipJudgingPlanExecutor, InitiatingStatechartExecutor):
     """
     Runs the plan's statechart with one peer of every other framework it needs, such as
     Giskard ticking the motion nodes, while it ticks the nodes of coraplex, grounding
@@ -681,7 +749,6 @@ class RealRobotPlanExecutor(PlanExecutor, InitiatingStatechartExecutor):
         default_factory=lambda: [
             DrivePR2GrippersThroughTheirActionServers(),
             DriveRobotiqGrippersThroughTheirActionServers(),
-            CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
             WatchThatTheGraspHoldsItsObject(),
         ],

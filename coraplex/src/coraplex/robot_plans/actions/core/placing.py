@@ -7,6 +7,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from cramph.node import StatechartNode
+from coraplex.facts.holding import Holding
+from coraplex.facts.supported import Supported
+from coraplex.plans.contracts import (
+    BecomesFalse,
+    BecomesTrue,
+    Contract,
+    HasContract,
+)
 from coraplex.robot_plans.actions.base import SequentialAction
 from cramph.composites import Parallel
 from cramph.world_access import WorldAccess
@@ -39,6 +47,7 @@ from krrood_spatial_math.spatial_types import Pose3Dimensional
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class PlaceAction(
+    HasContract,
     MovesToolCenterPoint,
     OperatesGripper,
     ReattachesBranches,
@@ -96,17 +105,22 @@ class PlaceAction(
             ),
         )
         # A release runs the grasp backwards: down from above the target, then out
-        # along the way the grasp was approached.
+        # along the way the grasp was approached. The object has to stay in the
+        # gripper until it is set down.
         return [
-            self.tool_center_point_goal(
-                target=self._tool_goals.retreat,
-                arm=self.arm,
-                cruise_linear_velocity=self.transport_cruise_linear_velocity,
+            self._keeping_hold(
+                step=self.tool_center_point_goal(
+                    target=self._tool_goals.retreat,
+                    arm=self.arm,
+                    cruise_linear_velocity=self.transport_cruise_linear_velocity,
+                )
             ),
-            self.tool_center_point_goal(
-                target=self._tool_goals.grasp,
-                arm=self.arm,
-                cruise_linear_velocity=self.placing_cruise_linear_velocity,
+            self._keeping_hold(
+                step=self.tool_center_point_goal(
+                    target=self._tool_goals.grasp,
+                    arm=self.arm,
+                    cruise_linear_velocity=self.placing_cruise_linear_velocity,
+                )
             ),
             Parallel(
                 nodes=[
@@ -142,6 +156,39 @@ class PlaceAction(
         if self._tool_goals is None:
             return []
         return self._tool_goals.poses
+
+    def _keeping_hold(self, *, step: StatechartNode) -> Parallel:
+        """
+        :param step: A step moving the object before it is set down.
+        :return: `step`, failing once :attr:`arm` is seen to no longer hold
+            :attr:`graspable`.
+        """
+        return Parallel(
+            nodes=[
+                step,
+                self._holding_the_object.create_watcher(context=self.context),
+            ]
+        )
+
+    @property
+    def _holding_the_object(self) -> Holding:
+        """
+        :return: The fact that :attr:`arm` holds :attr:`graspable`, which has to be true
+            before the place starts and becomes false by its end.
+        """
+        return Holding(end_effector=self.arm.end_effector, body=self.graspable.root)
+
+    @property
+    def declared_contract(self) -> Contract:
+        # the hold lasts only until the object is set down, see _keeping_hold, so it is
+        # a precondition rather than a maintained fact
+        return Contract(
+            robot_preconditions=[self._holding_the_object],
+            effects=[
+                BecomesFalse(fact=self._holding_the_object),
+                BecomesTrue(fact=Supported(body=self.graspable.root)),
+            ],
+        )
 
     def compute_world_access(self) -> WorldAccess:
         """

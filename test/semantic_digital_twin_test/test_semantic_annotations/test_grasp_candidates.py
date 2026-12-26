@@ -1158,10 +1158,10 @@ def test_turning_the_grasp_changes_the_width_it_meets(milk):
     assert along_x.width_along_closing_axis == pytest.approx(BOX_SCALE.x)
 
 
-def test_a_diagonal_grasp_meets_the_box_across_its_shadow(milk):
+def test_a_diagonal_grasp_meets_the_box_where_it_closes(milk):
     """
-    Closing at an angle meets the box across the width of its projection onto that
-    axis, since that is the widest the fingers can run into.
+    Closing at an angle through the middle of the box meets its two long sides, not its
+    corners.
     """
     diagonal = GraspCandidate(
         graspable=milk,
@@ -1174,8 +1174,81 @@ def test_a_diagonal_grasp_meets_the_box_across_its_shadow(milk):
         ),
     )
 
-    expected = (BOX_SCALE.x + BOX_SCALE.y) / np.sqrt(2)
-    assert diagonal.width_along_closing_axis == pytest.approx(expected)
+    assert diagonal.width_along_closing_axis == pytest.approx(BOX_SCALE.x * np.sqrt(2))
+
+
+def test_a_grasp_closing_past_the_box_meets_its_bounding_box(milk):
+    """
+    A grasp whose fingers close where the object has no material has only the extent of
+    the whole object to go by.
+    """
+    above_the_box = GraspCandidate(
+        graspable=milk,
+        grasp_pose=Pose3Dimensional.from_xyz_rpy(
+            z=BOX_SCALE.z, reference_frame=milk.root
+        ),
+    )
+
+    assert above_the_box.width_along_closing_axis == pytest.approx(BOX_SCALE.y)
+
+
+# %% how wide shapes standing next to each other are
+
+
+def graspable_of_boxes(*, boxes: list[Bounds[float]]) -> Milk:
+    """
+    :param boxes: Where along the y-axis each box of the object starts and ends.
+    :return: An object whose collision geometry is those boxes.
+    """
+    body = Body(
+        name=PrefixedName(name="boxes", prefix="grasp_candidates"),
+        collision=ShapeCollection(
+            shapes=[
+                Box(
+                    origin=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                        y=(box.lower + box.upper) / 2
+                    ),
+                    scale=Scale(x=0.1, y=box.upper - box.lower, z=0.1),
+                )
+                for box in boxes
+            ]
+        ),
+    )
+    annotation = Milk(root=body)
+    world = World()
+    with world.modify_world():
+        world.add_kinematic_structure_entity(kinematic_structure_entity=body)
+        world.add_semantic_annotation(semantic_annotation=annotation)
+    return annotation
+
+
+@pytest.mark.parametrize(
+    "boxes, closing_at, expected",
+    [
+        ([(-0.05, -0.04), (0.04, 0.05)], 0.045, 0.01),
+        ([(-0.05, -0.04), (0.04, 0.05)], 0.0, 0.1),
+        ([(-0.05, 0.01), (-0.01, 0.03)], 0.02, 0.08),
+    ],
+    ids=["on_one_of_two_walls", "around_two_walls", "on_overlapping_shapes"],
+)
+def test_the_width_is_that_of_the_material_the_fingers_close_on(
+    boxes, closing_at, expected
+):
+    """
+    Fingers closing on one wall meet that wall, and fingers closing on the space between
+    two walls meet the outside of both.
+    """
+    graspable = graspable_of_boxes(
+        boxes=[Bounds(lower=lower, upper=upper) for lower, upper in boxes]
+    )
+    grasp = GraspCandidate(
+        graspable=graspable,
+        grasp_pose=Pose3Dimensional.from_xyz_rpy(
+            y=closing_at, z=0.01, reference_frame=graspable.root
+        ),
+    )
+
+    assert grasp.width_along_closing_axis == pytest.approx(expected)
 
 
 def test_an_object_without_collision_has_no_width_to_measure():

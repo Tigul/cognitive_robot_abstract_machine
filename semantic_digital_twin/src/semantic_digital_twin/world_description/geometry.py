@@ -1356,6 +1356,15 @@ class CoordinateBounds(Bounds[npt.NDArray[np.float64]]):
     Bounds whose corners are plain coordinate vectors, one coordinate per axis.
     """
 
+    @property
+    def enclosing_radius(self) -> float:
+        """
+        :return: The radius of the smallest sphere around the origin of the coordinates
+            that contains these bounds.
+        """
+        farthest_corner = np.maximum(np.abs(self.lower), np.abs(self.upper))
+        return float(np.linalg.norm(farthest_corner))
+
     def clip_segment(
         self, *, start: npt.NDArray[np.float64], direction: npt.NDArray[np.float64]
     ) -> SimpleInterval | None:

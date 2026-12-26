@@ -50,6 +50,8 @@ from coraplex.robot_plans.actions.base import (
     SequentialAction,
     TryAllAction,
 )
+from coraplex.facts.holding import Holding
+from coraplex.robot_plans.contracts import UsesHeldTool
 from coraplex.robot_plans.mixins import (
     HasArmParameter,
     HasToolParameter,
@@ -96,6 +98,7 @@ class FullBodyControlledAction(Action, ABC):
 
 @dataclass(kw_only=True, eq=False, repr=False)
 class ToolMotionAction(
+    UsesHeldTool,
     FullBodyControlledAction,
     MovesToolCenterPoint,
     ActionOfSteps,
@@ -118,6 +121,10 @@ class ToolMotionAction(
     How many waypoints ahead the tool may already be heading for, so a path is followed
     as a continuous stroke rather than stopping at every point.
     """
+
+    @property
+    def tool_hold(self) -> Holding:
+        return Holding(end_effector=self.arm.end_effector, body=self.tool.root)
 
     @abstractmethod
     def _build_tool_path(self) -> ToolPath:
@@ -421,7 +428,11 @@ class WipingAction(ToolMotionAction, TryAllAction):
 
 @dataclass(kw_only=True, eq=False, repr=False)
 class PouringAction(
-    FullBodyControlledAction, MovesToolCenterPoint, SequentialAction, HasArmParameter
+    UsesHeldTool,
+    FullBodyControlledAction,
+    MovesToolCenterPoint,
+    SequentialAction,
+    HasArmParameter,
 ):
     """
     Pour from a held source container into a target container by tilting the source next
@@ -465,6 +476,12 @@ class PouringAction(
     """
     TCP height in meters above the target container for the pre-pour pose.
     """
+
+    @property
+    def tool_hold(self) -> Holding:
+        return Holding(
+            end_effector=self.arm.end_effector, body=self.source_container.root
+        )
 
     def _effective_pour_side(self) -> PouringSide:
         """

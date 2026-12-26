@@ -11,8 +11,9 @@ from functools import partial
 
 import numpy as np
 
-from coraplex.datastructures.enums import GraspOutcome
+from coraplex.facts.holding import Holding
 from coraplex.robot_plans.actions.base import ParallelAction, SequentialAction
+from coraplex.robot_plans.contracts import TakesHold
 from krrood.class_diagrams.class_diagram import ClassDiagram
 from krrood.entity_query_language.factories import variable
 from krrood.parametrization.causal_relation import CausalRelation
@@ -128,11 +129,10 @@ class ReachAction(
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class PickUpAction(
+    TakesHold,
     MovesToolCenterPoint,
     ReattachesBranches,
     SequentialAction,
-    HasGraspCandidateParameter,
-    HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
     HasFinalApproachCruiseLinearVelocityParameter,
@@ -238,11 +238,10 @@ class PickUpAction(
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class GraspingAction(
+    TakesHold,
     MovesToolCenterPoint,
     OperatesGripper,
     SequentialAction,
-    HasGraspCandidateParameter,
-    HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
     HasFinalApproachCruiseLinearVelocityParameter,
@@ -270,18 +269,17 @@ class GraspingAction(
         """
         grasp = variable(cls, [])
         graspable = grasp.grasp_candidate.graspable
-        held = GraspOutcome.OBJECT_HELD
         causes = partial(
             CausalRelation.between,
             class_diagram=ClassDiagram(classes=[cls, GraspCandidate, IsGraspable]),
         )
         return [
-            causes(cause=graspable.mass, effect=held),
+            causes(cause=graspable.mass, effect=Holding),
             causes(cause=graspable.mass_density, effect=graspable.mass),
-            causes(cause=grasp.grasp_candidate.grasp_pose, effect=held),
-            causes(cause=graspable.material_elasticity, effect=held),
-            causes(cause=graspable.root.sliding_friction, effect=held),
-            causes(cause=grasp.max_grasp_closing_velocity, effect=held),
+            causes(cause=grasp.grasp_candidate.grasp_pose, effect=Holding),
+            causes(cause=graspable.material_elasticity, effect=Holding),
+            causes(cause=graspable.root.sliding_friction, effect=Holding),
+            causes(cause=grasp.max_grasp_closing_velocity, effect=Holding),
         ]
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:

@@ -4,9 +4,7 @@ Tasks turning a plane of a link onto a goal plane.
 
 from dataclasses import dataclass, field
 
-from giskardpy.motion_statechart.forward_kinematics_binding import (
-    ForwardKinematicsBinding,
-)
+from giskardpy.motion_statechart.held_body_binding import HeldBodyBinding
 from giskardpy.motion_statechart.weights import DefaultWeights
 from giskardpy.motion_statechart.graph_node import (
     ConvergingTask,
@@ -143,7 +141,7 @@ class KeepHeldBodyUpright(AlignPlanes, HasRootLinkParameter):
     frame, since the held body is bound only when this task starts.
     """
 
-    _tool_T_held_body: ForwardKinematicsBinding = field(init=False, repr=False)
+    held_body_binding: HeldBodyBinding = field(init=False, repr=False)
     """
     The pose of the held body in the tool frame, bound when this task starts.
     """
@@ -156,12 +154,12 @@ class KeepHeldBodyUpright(AlignPlanes, HasRootLinkParameter):
         tool_frame = self.end_effector.tool_frame
         self.kinematic_chain = KinematicChain(root=self.root_link, tip=tool_frame)
         self.reference_normal = Vector3Dimensional.Z(reference_frame=self.root_link)
-        self._tool_T_held_body = ForwardKinematicsBinding(
+        self.held_body_binding = HeldBodyBinding(
+            end_effector=self.end_effector,
             name=PrefixedName(name="tool_T_held_body", prefix=str(self.name)),
-            kinematic_chain=KinematicChain(root=tool_frame, tip=tool_frame),
             float_variable_data=self.context.float_variable_data,
         )
-        self._tool_T_held_body.bind(world=self.context.world)
+        self.held_body_binding.bind_to_tool_frame(world=self.context.world)
         self.tip_normal = Vector3Dimensional.Z()
 
     def express_tip_normal_in_tip(self) -> Vector3Dimensional:
@@ -169,15 +167,13 @@ class KeepHeldBodyUpright(AlignPlanes, HasRootLinkParameter):
         Unlike :meth:`AlignPlanes.express_tip_normal_in_tip`, applies the pose of the
         held body in the tool frame, bound when this task starts.
         """
-        return self._tool_T_held_body.root_T_tip @ self.tip_normal
+        return self.held_body_binding.express_in_tool_frame(vector=self.tip_normal)
 
     def on_start(self) -> None:
         """
         Binds the pose of the body held now, or of :attr:`root_link` if none is.
         """
         super().on_start()
-        held_body = self.end_effector.held_body
-        self._tool_T_held_body.change_tip(
-            tip=self.root_link if held_body is None else held_body,
-            world=self.context.world,
+        self.held_body_binding.bind_to_held_body(
+            fallback=self.root_link, world=self.context.world
         )

@@ -17,6 +17,7 @@ from typing_extensions import (
 
 from coraplex.datastructures.enums import ActionTrialVisualization
 from coraplex.plans.context_extensions import StatementGrounding
+from coraplex.plans.contracts import ContractChecking
 from coraplex.plans.plan_transformation import PlanRewriting, PlanTransformation
 from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.plan_transformations import WriteTheOdometryInsteadOfDriving
@@ -544,16 +545,20 @@ class ActionTrial:
         :param world: The copy a candidate is tried in.
         :return: An executor running a candidate in `world`, configured like
             :attr:`executor`, the robot and everything else its context extensions refer
-            to rebound to `world`, adapting the candidate with :attr:`plan_adaptations`,
+            to rebound to `world`, checking the contracts of the candidate's actions with
+            a history of its own, adapting the candidate with :attr:`plan_adaptations`,
             and showing `world` in RViz while it is debugging.
         """
+        # Copying a history would copy the facts and actions it names.
+        extensions = [
+            world.rebind_world_entities(obj=extension)
+            for extension in self.executor.supplied_context_extensions
+            if not isinstance(extension, ContractChecking)
+        ]
         return self.trial_executor_type(
             context=StatechartContext.with_extensions(
                 world=world,
-                extensions=[
-                    world.rebind_world_entities(obj=extension)
-                    for extension in self.executor.supplied_context_extensions
-                ],
+                extensions=[*extensions, ContractChecking()],
             ),
             robot_adaptations=self.executor.robot_adaptations,
             plan_adaptations=self.plan_adaptations,

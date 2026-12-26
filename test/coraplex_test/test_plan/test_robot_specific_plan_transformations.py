@@ -273,7 +273,8 @@ def test_stretch_drives_every_leg_of_a_path_with_its_differential_drive(
 ) -> None:
     """
     A Stretch drives every leg of a planned path with its differential drive, at the
-    navigation's thresholds, the last leg ending at the target.
+    navigation's thresholds, the last leg ending at the target with the base's front
+    along its heading.
     """
     world, robot, extensions = stretch_apartment_context
     target = Pose2Dimensional.from_xy_yaw(x=2.0, y=2.0, reference_frame=world.root)
@@ -297,7 +298,10 @@ def test_stretch_drives_every_leg_of_a_path_with_its_differential_drive(
         and leg.orientation_threshold == action.orientation_threshold
         for leg in legs
     )
-    np.testing.assert_allclose(legs[-1].goal_pose.to_np(), target.pose.to_np())
+    np.testing.assert_allclose(
+        legs[-1].goal_pose.to_np(),
+        robot.mobile_base.pose_facing(heading=target).to_np(),
+    )
 
 
 @pytest.mark.parametrize("build_executor", [simulated_executor, robot_executor])

@@ -239,12 +239,17 @@ class ObjectNotHeldError(MotionStatechartError):
     How far apart the fingertips stood when the monitor saw it, in metres.
     """
 
+    object_width: float
+    """
+    How wide the monitor took the object to be between the fingertips, in metres.
+    """
+
     def error_message(self) -> str:
         monitor = self.still_grasping
         return (
             f"The fingertips of {monitor.two_finger_gripper.name} closed to "
             f"{self.fingertip_separation * 100:.1f} cm on an object "
-            f"{monitor.object_width * 100:.1f} cm wide, near the "
+            f"{self.object_width * 100:.1f} cm wide, near the "
             f"{monitor.empty_separation * 100:.1f} cm they close to with nothing "
             f"between them: they do not hold the object."
         )

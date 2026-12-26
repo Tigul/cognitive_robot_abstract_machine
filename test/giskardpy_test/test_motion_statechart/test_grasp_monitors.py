@@ -4,12 +4,14 @@ Tests of watching a two-finger gripper keep an object between its fingertips.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from cramph.composites import Sequence
 from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.executor import StatechartExecutor
+from cramph.monitors import CountTicks
 from cramph.statechart import Statechart
 from giskardpy.motion_control import MotionControl
 from giskardpy.motion_statechart.exceptions import ObjectNotHeldError
@@ -23,10 +25,18 @@ from giskardpy.motion_statechart.tasks.gripper import (
     MoveFingersToJointState,
     MoveGripper,
 )
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.datastructures.definitions import GripperState
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import FixedConnection
+from semantic_digital_twin.world_description.geometry import Box, Scale
+from semantic_digital_twin.world_description.shape_collection import ShapeCollection
+from semantic_digital_twin.world_description.world_entity import Body
 
 # %% helpers
 
@@ -174,6 +184,141 @@ def test_fingers_curling_further_around_a_held_object_raise_no_alarm(
     )
 
     assert still_grasping.life_cycle_state == LifeCycleValue.RUNNING
+
+
+# %% objects that end up narrower between the fingertips than planned
+
+
+PLANNED_WIDTH = 0.045
+"""
+How wide the object was between the fingertips when its grasp was planned, in metres.
+"""
+
+EMPTY_SEPARATION = 0.035
+"""
+Where the fingers are sent, a squeeze of 5 mm per finger past the planned width.
+"""
+
+
+def _box_between_fingertips(gripper: HasTwoFingers, width: float) -> Body:
+    """
+    :return: A box in the world of ``gripper``, ``width`` wide along the axis its
+        fingers close along and centred where its fingertips meet.
+    """
+    world = gripper._world
+    fingertips = gripper.fingertips
+    grasp_point = fingertips.tool_P_grasp
+    extents = np.abs(fingertips.closing_axis.to_np()[:3]) * (width - 0.1) + 0.1
+    box = Body(
+        name=PrefixedName(name="box_between_fingertips"),
+        collision=ShapeCollection(
+            shapes=[Box(scale=Scale(x=extents[0], y=extents[1], z=extents[2]))]
+        ),
+    )
+    with world.modify_world():
+        world.add_connection(
+            connection=FixedConnection(
+                parent=gripper.tool_frame,
+                child=box,
+                parent_T_connection_expression=(
+                    HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                        x=float(grasp_point.x),
+                        y=float(grasp_point.y),
+                        z=float(grasp_point.z),
+                        reference_frame=gripper.tool_frame,
+                    )
+                ),
+            )
+        )
+    return box
+
+
+def _watch_fingers_stopping_on(
+    gripper: HasTwoFingers, box_width: float, stopping_at: float
+) -> StillGrasping:
+    """
+    Close the fingertips of ``gripper`` until they stand ``stopping_at`` apart around a
+    box ``box_width`` wide, watching the grasp planned for :data:`PLANNED_WIDTH`.
+
+    :return: The monitor, a few ticks after the fingers stopped.
+    """
+    box = _box_between_fingertips(gripper, box_width)
+    executor = _executor(gripper._world)
+    closing = MoveGripper(
+        two_finger_gripper=gripper, width=stopping_at, threshold=0.0001
+    )
+    motion = Sequence(nodes=[closing, CountTicks(ticks=5)])
+    still_grasping = StillGrasping(
+        two_finger_gripper=gripper,
+        object_width=PLANNED_WIDTH,
+        grasped_body=box,
+        closing_step=closing,
+        empty_separation=EMPTY_SEPARATION,
+    )
+    statechart = Statechart(context=executor.context)
+    statechart.add_nodes(
+        nodes=[
+            motion,
+            still_grasping,
+            still_grasping.holding(),
+            still_grasping.cancel_motion(),
+            EndMotion.when_true(node=motion),
+        ]
+    )
+    executor.compile(statechart=statechart)
+    executor.tick_until_end(timeout=1000)
+    return still_grasping
+
+
+def test_an_object_that_turned_narrower_between_the_fingertips_is_held(
+    pr2_world_copy,
+) -> None:
+    """
+    The pads turned the box square to them, so they stop on it narrower than a miss
+    would be told from the planned width.
+    """
+    still_grasping = _watch_fingers_stopping_on(
+        _left_gripper(pr2_world_copy), box_width=0.038, stopping_at=0.037
+    )
+
+    assert (
+        still_grasping.life_cycle_state,
+        _holding_of(still_grasping).life_cycle_state,
+    ) == (LifeCycleValue.RUNNING, LifeCycleValue.SUCCEEDED)
+
+
+def test_a_miss_is_told_from_the_width_the_object_has_between_the_fingertips(
+    pr2_world_copy,
+) -> None:
+    """
+    Fingers that reach where they were sent did not stop on the narrower box either.
+    """
+    with pytest.raises(ObjectNotHeldError) as raised:
+        _watch_fingers_stopping_on(
+            _left_gripper(pr2_world_copy),
+            box_width=0.038,
+            stopping_at=EMPTY_SEPARATION,
+        )
+
+    assert raised.value.object_width == pytest.approx(0.038)
+
+
+@pytest.mark.parametrize(
+    "box_width",
+    [EMPTY_SEPARATION - 0.01, PLANNED_WIDTH + 0.02],
+    ids=["narrower_than_the_fingers_were_sent", "wider_than_planned"],
+)
+def test_a_width_the_fingers_cannot_have_stopped_on_leaves_the_planned_one(
+    pr2_world_copy, box_width
+) -> None:
+    with pytest.raises(ObjectNotHeldError) as raised:
+        _watch_fingers_stopping_on(
+            _left_gripper(pr2_world_copy),
+            box_width=box_width,
+            stopping_at=EMPTY_SEPARATION,
+        )
+
+    assert raised.value.object_width == PLANNED_WIDTH
 
 
 # %% where the fingers stop with nothing between them

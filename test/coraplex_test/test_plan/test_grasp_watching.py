@@ -10,7 +10,8 @@ from dataclasses import dataclass, field, fields
 import numpy as np
 import pytest
 
-from coraplex.datastructures.enums import GraspOutcome
+from coraplex.facts.holding import Holding
+from coraplex.plans.contracts import ContractChecking
 from coraplex.plans.executors import (
     KinematicallySimulatedPlanExecutor,
     PhysicallySimulatedPlanExecutor,
@@ -27,7 +28,7 @@ from coraplex.plans.failure_diagnosis.exceptions import (
     MissingCauseValue,
     GraspDidNotHoldObject,
 )
-from coraplex.plans.failures import ObjectNotHeld
+from coraplex.plans.failures import FactBecameFalse, ObjectNotHeld
 from coraplex.plans.plan_transformation import PlanTransformation
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.pick_up import GraspingAction
@@ -40,6 +41,8 @@ from cramph.context import StatechartContext
 from cramph.node import StatechartNode
 from cramph.nodes_for_testing import ConstTrueNode
 from cramph.statechart import Statechart
+from cramph.statechart_run import ErrorReport
+from giskardpy.motion_statechart.exceptions import ObjectNotHeldError
 from giskardpy.motion_statechart.monitors.grasp_monitors import (
     CancelBecauseObjectNotHeld,
     HoldingObject,
@@ -51,6 +54,9 @@ from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
     Pose3Dimensional,
     RotationMatrix,
+)
+from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
+    WorldEntityWithIDKwargsTracker,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.datastructures.robots.gripper_configuration import (
@@ -95,6 +101,22 @@ class ExecutorWatchingGrasps(KinematicallySimulatedPlanExecutor):
     plan_adaptations: list[PlanTransformation] = field(
         default_factory=lambda: [WatchThatTheGraspHoldsItsObject()], kw_only=True
     )
+
+
+@dataclass(kw_only=True)
+class ExecutorWatchingGraspsInAnotherProcess(ExecutorWatchingGrasps):
+    """
+    Raises the error of a grasp that does not hold its object as the process ticking the
+    watch reports it: rebuilt from its serialized form.
+    """
+
+    def _run(self) -> None:
+        with pytest.raises(ObjectNotHeldError) as not_held:
+            super()._run()
+        world = self.context.world
+        raise ErrorReport.from_exception(error=not_held.value).rebuild_error(
+            **WorldEntityWithIDKwargsTracker.from_world(world=world).create_kwargs()
+        )
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -202,10 +224,12 @@ def test_a_grasp_is_watched_from_its_closing_step_for_its_objects_width(
     assert (
         still_grasping.two_finger_gripper,
         still_grasping.object_width,
+        still_grasping.grasped_body,
         still_grasping.closing_step,
     ) == (
         grasp.arm.end_effector,
         grasp.grasp_candidate.width_along_closing_axis,
+        grasp.grasp_candidate.graspable.root,
         closing_step,
     )
 
@@ -328,7 +352,7 @@ def test_an_action_declares_no_causal_relations_unless_it_knows_some() -> None:
 def test_a_grasp_holds_its_object_depending_on_where_it_closes_and_the_objects_material() -> (
     None
 ):
-    held = OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD)
+    held = OutcomeEndpoint(outcome=Holding)
 
     assert {
         relation.first.name
@@ -351,7 +375,7 @@ def declared_causes_of_holding(grasp: GraspingAction) -> list[DeclaredCause]:
     return DeclaredCause.from_graph(
         graph=DeclaredCausalGraph.from_statechart(statechart=grasp.statechart),
         effect=DeclaredCausalGraph.variable_of(
-            action=grasp, endpoint=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD)
+            action=grasp, endpoint=OutcomeEndpoint(outcome=Holding)
         ),
     )
 
@@ -377,7 +401,7 @@ def test_the_mass_density_of_the_grasped_object_acts_on_holding_it_through_its_m
         in graph.causes_of(
             effect=DeclaredVariable(
                 action=grasp,
-                endpoint=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+                endpoint=OutcomeEndpoint(outcome=Holding),
             )
         ),
     ) == (["GraspingAction.grasp_candidate.graspable.mass"], True)
@@ -391,7 +415,7 @@ def test_the_same_variable_of_two_grasps_is_two_variables(grasp_of_a_carton) -> 
     )
     statechart.add_node(node=other_grasp)
     graph = DeclaredCausalGraph.from_statechart(statechart=statechart)
-    held = OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD)
+    held = OutcomeEndpoint(outcome=Holding)
 
     assert [
         {
@@ -428,7 +452,7 @@ def test_closing_the_fingers_holds_the_object_depending_on_the_squeeze() -> None
 
     assert (relation.first.name, relation.second) == (
         "MoveFingersToWidthAction.squeeze",
-        OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+        OutcomeEndpoint(outcome=Holding),
     )
 
 
@@ -519,7 +543,9 @@ def test_a_cause_without_a_value_says_whether_it_is_unset_or_unknown(
 
 
 def diagnosis_of_closing_past(
-    grasp: GraspingAction, extensions: list
+    grasp: GraspingAction,
+    extensions: list,
+    executor_type: type[ExecutorWatchingGrasps] = ExecutorWatchingGrasps,
 ) -> tuple[ObjectNotHeld, GraspDidNotHoldObject]:
     """
     Kinematic fingers close past the carton they grasp, which an executor whose fingers
@@ -527,9 +553,7 @@ def diagnosis_of_closing_past(
 
     :return: The failure of the plan and its diagnosis.
     """
-    executor, statechart = executor_with_grasp(
-        ExecutorWatchingGrasps, grasp, extensions
-    )
+    executor, statechart = executor_with_grasp(executor_type, grasp, extensions)
     executor.compile(statechart=statechart)
     outcome = executor.attempt()
     [diagnosis] = FailureDiagnoser.from_statechart(
@@ -561,6 +585,45 @@ def test_an_object_not_held_is_blamed_on_the_closing_step_with_its_declared_caus
     )
 
 
+def test_an_object_not_held_is_a_hold_that_became_false(grasp_of_a_carton) -> None:
+    grasp, extensions = grasp_of_a_carton
+
+    failure, _ = diagnosis_of_closing_past(grasp, extensions)
+
+    assert isinstance(failure, FactBecameFalse)
+    assert failure.fact == Holding(
+        end_effector=grasp.arm.end_effector, body=grasp.grasp_candidate.graspable.root
+    )
+
+
+def test_an_object_not_held_is_diagnosed_when_another_process_watched_its_grasp(
+    grasp_of_a_carton,
+) -> None:
+    """
+    On a real robot Giskard watches the grasp and reports the error to coraplex, whose
+    plan holds a monitor of its own.
+    """
+    grasp, extensions = grasp_of_a_carton
+
+    _, diagnosis = diagnosis_of_closing_past(
+        grasp, extensions, ExecutorWatchingGraspsInAnotherProcess
+    )
+
+    assert diagnosis.grasp is grasp
+
+
+def test_the_history_records_an_object_not_held_without_a_cause(
+    grasp_of_a_carton,
+) -> None:
+    grasp, extensions = grasp_of_a_carton
+    checking = ContractChecking()
+
+    failure, _ = diagnosis_of_closing_past(grasp, [*extensions, checking])
+
+    last_change = checking.history.track(fact=failure.fact).changes[-1]
+    assert (last_change.is_true, last_change.cause) == (False, None)
+
+
 def test_fingers_closing_past_the_object_within_the_grasp_never_held_it(
     grasp_of_a_carton,
 ) -> None:
@@ -586,7 +649,7 @@ def test_a_cause_acting_through_another_is_listed_under_it(grasp_of_a_carton) ->
     ]
 
     lines = DeclaredCause.describe_causes_of(
-        effect=OutcomeEndpoint(outcome=GraspOutcome.OBJECT_HELD),
+        effect=OutcomeEndpoint(outcome=Holding),
         causes=diagnosis.declared_causes,
         depth=0,
     )

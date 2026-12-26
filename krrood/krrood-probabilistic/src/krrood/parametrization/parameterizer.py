@@ -73,6 +73,7 @@ from krrood.parametrization.feature_extraction.feature_definition import (
     FeatureDefinition,
 )
 from krrood.parametrization.feature_extraction.feature_extractor import FeatureExtractor
+from krrood.patterns.field_metadata import ParameterizationMetadata
 from krrood.entity_query_language.class_diagram_lookup import get_method_return_type
 from krrood.random_events.interval import singleton
 from krrood.random_events.product_algebra import Event, SimpleEvent
@@ -297,6 +298,8 @@ class UnderspecifiedParameters(ModelQueryParameters):
         ]:
             if attribute_match.assigned_value is None:
                 continue
+            if not self._is_described_by_a_model(attribute_match=attribute_match):
+                continue
 
             result.update(
                 self._extract_variables_from_attribute_match(
@@ -305,6 +308,20 @@ class UnderspecifiedParameters(ModelQueryParameters):
             )
 
         return result
+
+    @staticmethod
+    def _is_described_by_a_model(*, attribute_match: AttributeMatch) -> bool:
+        """
+        :param attribute_match: An attribute match of the statement.
+        :return: Whether a model of the class describes the field the match assigns,
+            which :class:`~krrood.patterns.field_metadata.ParameterizationMetadata`
+            can deny.
+        """
+        metadata = ParameterizationMetadata.of_field(
+            clazz=attribute_match._parent_._type_,
+            field_name=attribute_match.attribute_name,
+        )
+        return metadata is None or metadata.parameterize
 
     @property
     def _matches_choosing_instances(self) -> list[AttributeMatch]:

@@ -18,9 +18,9 @@ from krrood.entity_query_language.factories import variable
 
 from ...dataset.computed_causes import (
     Carton,
+    CartonHeld,
     CartonLift,
     CartonWithWall,
-    CartonLiftOutcome,
     CartonLiftWithKnownCauses,
 )
 from ...dataset.example_classes import KRROODPosition, SceneObject, SceneRoom
@@ -131,18 +131,15 @@ def test_a_value_the_class_itself_computes_is_named_by_the_class(lift_diagram):
     assert PropertyEndpoint(computed=Carton.mass).name == "Carton.mass"
 
 
-def test_an_outcome_is_named_by_its_member(lift_diagram):
-    assert (
-        OutcomeEndpoint(outcome=CartonLiftOutcome.CARTON_STAYED_HELD).name
-        == CartonLiftOutcome.CARTON_STAYED_HELD.value
-    )
+def test_an_outcome_is_named_by_its_type_of_statement(lift_diagram):
+    assert OutcomeEndpoint(outcome=CartonHeld).name == CartonHeld.__name__
 
 
 def test_a_computed_cause_of_an_outcome_is_an_edge_between_their_nodes(
     lift_diagram, mass_of_the_lifted_carton
 ):
     lift = lift_diagram.get_wrapped_class(clazz=CartonLift)
-    outcome = OutcomeEndpoint(outcome=CartonLiftOutcome.CARTON_STAYED_HELD)
+    outcome = OutcomeEndpoint(outcome=CartonHeld)
     relation = CausalRelation(
         source=lift,
         target=lift,
@@ -159,7 +156,7 @@ def test_a_directed_relation_points_from_its_cause_to_its_effect(
     lift_diagram, mass_of_the_lifted_carton
 ):
     lift = lift_diagram.get_wrapped_class(clazz=CartonLift)
-    outcome = OutcomeEndpoint(outcome=CartonLiftOutcome.CARTON_STAYED_HELD)
+    outcome = OutcomeEndpoint(outcome=CartonHeld)
 
     relation = CausalRelation.directed(
         owner=lift, cause=mass_of_the_lifted_carton, effect=outcome
@@ -247,13 +244,13 @@ def test_a_relation_between_symbolic_attributes_and_an_outcome(
     relation = CausalRelation.between(
         class_diagram=lift_diagram,
         cause=lift.carton.mass,
-        effect=CartonLiftOutcome.CARTON_STAYED_HELD,
+        effect=CartonHeld,
     )
 
     assert (relation.source, relation.first, relation.second) == (
         lift_diagram.get_wrapped_class(clazz=CartonLift),
         mass_of_the_lifted_carton,
-        OutcomeEndpoint(outcome=CartonLiftOutcome.CARTON_STAYED_HELD),
+        OutcomeEndpoint(outcome=CartonHeld),
     )
 
 

@@ -240,9 +240,17 @@ class SymbolicCallable(Symbol, Verbalizable, HasBoundValue, ABC):
     """
 
     def __new__(cls, **kwargs: Any) -> SymbolicCallable | InstantiatedVariable:
-        all_kwargs = CallSignature.from_callable(callee=cls).bind_by_name(
-            arguments=CallArguments(keyword=kwargs)
-        )
+        """
+        :return: A symbolic call of `cls` if an argument is an operand, otherwise an
+            instance; a call that passes no fields, as copying and unpickling make, only
+            allocates the instance.
+        """
+        signature = CallSignature.from_callable(callee=cls)
+        if signature.required_names and signature.required_names.isdisjoint(kwargs):
+            # Nothing is symbolic, and a copy or an unpickled instance is made this way
+            # before its fields are set.
+            return super().__new__(cls, **kwargs)
+        all_kwargs = signature.bind_by_name(arguments=CallArguments(keyword=kwargs))
         if _any_argument_is_an_operand(all_kwargs):
             return InstantiatedVariable(
                 _type_=cls._bound_value_type_,

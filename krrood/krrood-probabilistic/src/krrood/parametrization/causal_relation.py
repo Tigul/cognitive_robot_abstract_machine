@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import inspect
 from abc import ABC, abstractmethod
-from enum import StrEnum
 from dataclasses import dataclass
 
 from krrood.probabilistic_models.causal_structure.exceptions import UnknownGraphNode
@@ -298,14 +297,14 @@ class OutcomeEndpoint(CausalEndpoint):
     grasped.
     """
 
-    outcome: StrEnum
+    outcome: type
     """
-    The outcome, a member of the enumeration of the class's outcomes.
+    The type of the statements that say whether the outcome came about.
     """
 
     @property
     def name(self) -> str:
-        return self.outcome.value
+        return self.outcome.__name__
 
 
 # %% the relation
@@ -369,15 +368,15 @@ class CausalRelation(ClassRelation):
         *,
         class_diagram: ClassDiagram,
         cause: Attribute,
-        effect: Attribute | StrEnum,
+        effect: Attribute | type,
     ) -> CausalRelation:
         """
         :param class_diagram: The diagram holding every class whose field the
             attributes read.
         :param cause: A symbolic attribute of a variable of the class, as an entity
             query reads it.
-        :param effect: Another symbolic attribute of that variable, or an outcome of
-            running the class.
+        :param effect: Another symbolic attribute of that variable, or the type of the
+            statements that say whether an outcome of running the class came about.
         :return: The relation that ``cause`` causes ``effect``.
         """
         owner = class_diagram.get_wrapped_class(
@@ -389,11 +388,11 @@ class CausalRelation(ClassRelation):
                 class_diagram=class_diagram, access_path=cause._access_path_
             ),
             effect=(
-                OutcomeEndpoint(outcome=effect)
-                if isinstance(effect, StrEnum)
-                else FieldChainEndpoint.from_access_path(
+                FieldChainEndpoint.from_access_path(
                     class_diagram=class_diagram, access_path=effect._access_path_
                 )
+                if isinstance(effect, Attribute)
+                else OutcomeEndpoint(outcome=effect)
             ),
         )
 

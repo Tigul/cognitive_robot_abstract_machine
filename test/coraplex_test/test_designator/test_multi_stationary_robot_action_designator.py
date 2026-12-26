@@ -11,7 +11,9 @@ from rustworkx import NoEdgeBetweenNodes
 
 from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.datastructures.enums import InsertionPosition
-from coraplex.plans.failures import PlanFailure
+from coraplex.facts.holding import Holding
+from coraplex.plans.contracts import BecomesTrue, ContractChecking
+from coraplex.plans.failures import EffectNotAchieved, PlanFailure
 from coraplex.plans.plan_transformation import SequentialInsertion
 from coraplex.robot_plans.actions.core.pick_up import (
     ReachAction,
@@ -564,6 +566,88 @@ def test_a_place_in_physics_leaves_the_box_to_the_release(
         target.to_np().flatten()[:3],
         atol=0.01,
     )
+
+
+@pytest.mark.skipif(
+    not runs_in_continuous_integration(), reason="MuJoCo tests only run in CI"
+)
+def test_a_pick_in_physics_meets_its_contract(physically_simulated_block_context):
+    """
+    The pads stop on the box they pick up, which is how the contract of the pick-up sees
+    that it is held.
+    """
+    world, view, extensions, simulation, box = physically_simulated_block_context
+    arm = left_or_only_arm(view)
+    checking = ContractChecking()
+    pick = PickUpAction(grasp_candidate=grasp_near_the_top(world, box), arm=arm)
+    plan = Sequence(nodes=[ParkArmsAction(arms=view.all_arms), pick])
+
+    perform_in_physics(plan, [*extensions, checking], simulation)
+
+    holding = Holding(end_effector=arm.end_effector, body=box)
+    assert checking.history.track(fact=holding).changes[-1].is_true
+
+
+@pytest.mark.skipif(
+    not runs_in_continuous_integration(), reason="MuJoCo tests only run in CI"
+)
+def test_a_pick_in_physics_that_closes_beside_the_box_does_not_meet_its_contract(
+    physically_simulated_block_context,
+):
+    """
+    Pads that close on nothing reach the width the squeeze sends them to.
+    """
+    world, view, extensions, simulation, box = physically_simulated_block_context
+    arm = left_or_only_arm(view)
+    beside_the_box = GraspCandidate(
+        graspable=graspable_annotation(world, box),
+        grasp_pose=Pose3Dimensional.from_xyz_rpy(
+            x=0.09, z=0.02, pitch=np.pi / 2, reference_frame=box
+        ),
+    )
+    pick = PickUpAction(grasp_candidate=beside_the_box, arm=arm)
+    plan = Sequence(nodes=[ParkArmsAction(arms=view.all_arms), pick])
+    holding = Holding(end_effector=arm.end_effector, body=box)
+
+    with pytest.raises(EffectNotAchieved) as raised:
+        perform_in_physics(plan, [*extensions, ContractChecking()], simulation)
+
+    assert raised.value.effect == BecomesTrue(fact=holding)
+
+
+@pytest.mark.skipif(
+    not runs_in_continuous_integration(), reason="MuJoCo tests only run in CI"
+)
+@pytest.mark.parametrize(
+    "turn",
+    np.radians([10, 20, 25]),
+    ids=["10_degrees", "20_degrees", "25_degrees"],
+)
+def test_a_gripper_turned_on_the_box_picks_it_up_in_physics(
+    physically_simulated_block_context, turn
+):
+    """
+    A turned gripper meets the box's sides, not the corners its bounding box reaches out
+    to along the closing axis.
+    """
+    world, view, extensions, simulation, box = physically_simulated_block_context
+    arm = left_or_only_arm(view)
+    straight = grasp_near_the_top(world, box)
+    turned = GraspCandidate(
+        graspable=straight.graspable,
+        grasp_pose=(
+            straight.grasp_pose.to_coordinate_change()
+            @ Pose3Dimensional.from_xyz_rpy(roll=turn, reference_frame=box)
+        ),
+    )
+    checking = ContractChecking()
+    pick = PickUpAction(grasp_candidate=turned, arm=arm)
+    plan = Sequence(nodes=[ParkArmsAction(arms=view.all_arms), pick])
+
+    perform_in_physics(plan, [*extensions, checking], simulation)
+
+    holding = Holding(end_effector=arm.end_effector, body=box)
+    assert checking.history.track(fact=holding).changes[-1].is_true
 
 
 # %% a pick-up failing after its grasp

@@ -62,6 +62,19 @@ class CallSignature:
             {inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY}
         )
 
+    @property
+    def required_names(self) -> frozenset[str]:
+        """
+        :return: The names of the parameters that take an argument by name and have no
+            default, so a call has to pass them.
+        """
+        return frozenset(
+            name
+            for name, parameter in self.parameters.parameters.items()
+            if parameter.kind in self.kinds_passed_by_name
+            and parameter.default is inspect.Parameter.empty
+        )
+
     def bind(self, *, arguments: CallArguments) -> CallArguments:
         """
         :param arguments: The arguments a caller passes to the callee.

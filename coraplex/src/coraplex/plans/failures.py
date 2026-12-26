@@ -22,6 +22,9 @@ from semantic_digital_twin.world_description.degree_of_freedom import DegreeOfFr
 from semantic_digital_twin.world_description.world_entity import Body
 
 if TYPE_CHECKING:
+    from coraplex.facts.base import Fact
+    from coraplex.plans.contracts import Effect
+    from coraplex.robot_plans.actions.base import Action
     from cramph.node import StatechartNode
     from semantic_digital_twin.world import World
 
@@ -66,31 +69,6 @@ class MotionMadeNoProgress(PlanFailure):
 
     def suggest_correction(self) -> str:
         return self.no_progress.suggest_correction()
-
-
-@dataclass(kw_only=True)
-class ObjectNotHeld(PlanFailure):
-    """
-    Raised when a gripper's fingers do not hold the object they closed on: they missed
-    it or it slipped out.
-    """
-
-    not_held: ObjectNotHeldError
-    """
-    What the motion reported: the monitor of the grasp and where the fingertips stood.
-    """
-
-    def error_message(self) -> str:
-        """
-        :return: The message of :attr:`not_held`.
-        """
-        return self.not_held.error_message()
-
-    def suggest_correction(self) -> str:
-        """
-        :return: The correction :attr:`not_held` suggests.
-        """
-        return self.not_held.suggest_correction()
 
 
 @dataclass(kw_only=True)
@@ -328,3 +306,130 @@ class EndEffectorDidNotReachTarget(PlanFailure):
 
     def suggest_correction(self) -> str:
         return ""
+
+
+# %% contracts that do not hold
+
+
+@dataclass(kw_only=True)
+class PreconditionNotMet(PlanFailure):
+    """
+    Raised when an action starts while a fact its contract requires does not hold.
+    """
+
+    action: Action
+    """
+    The action that started.
+    """
+
+    fact: Fact
+    """
+    The precondition that does not hold.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: Which action started without which of its preconditions.
+        """
+        return (
+            f"{self.action.name} started although its precondition "
+            f"{type(self.fact).__name__} does not hold."
+        )
+
+    def suggest_correction(self) -> str:
+        """
+        :return: To establish the precondition first, or to choose another action.
+        """
+        return (
+            "Bring the fact about before the action starts, or choose another action "
+            "for this situation."
+        )
+
+
+@dataclass(kw_only=True)
+class EffectNotAchieved(PlanFailure):
+    """
+    Raised when an action succeeded without changing a fact the way its contract says.
+    """
+
+    action: Action
+    """
+    The action that succeeded.
+    """
+
+    effect: Effect
+    """
+    The effect that was not achieved.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: Which action succeeded without which of its effects.
+        """
+        return (
+            f"{self.action.name} succeeded, but {type(self.effect.fact).__name__} is "
+            f"not {self.effect.is_true_afterwards} afterwards, as its effect "
+            f"{type(self.effect).__name__} says."
+        )
+
+    def suggest_correction(self) -> str:
+        """
+        :return: To check what the action was given.
+        """
+        return (
+            "Check the parameters the action was given, such as a grasp that does not "
+            "close on the object."
+        )
+
+
+@dataclass(kw_only=True)
+class FactBecameFalse(PlanFailure):
+    """
+    Raised when a fact an action needs to stay true while it runs is seen false.
+    """
+
+    fact: Fact
+    """
+    The fact that became false.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: Which fact became false.
+        """
+        return f"{type(self.fact).__name__} became false while it had to stay true."
+
+    def suggest_correction(self) -> str:
+        """
+        :return: To bring the fact about again and retry.
+        """
+        return (
+            "Bring the fact about again, such as by picking up an object that slipped "
+            "out of the gripper, and retry the action."
+        )
+
+
+@dataclass(kw_only=True)
+class ObjectNotHeld(FactBecameFalse):
+    """
+    Raised when a gripper's fingers do not hold the object they closed on, so the
+    :class:`~coraplex.facts.holding.Holding` of it became false: they missed it or it
+    slipped out.
+    """
+
+    not_held: ObjectNotHeldError
+    """
+    What the motion reported: the monitor of the grasp and where the fingertips stood.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: The message of :attr:`not_held`.
+        """
+        return self.not_held.error_message()
+
+    def suggest_correction(self) -> str:
+        """
+        :return: The correction :attr:`not_held` suggests.
+        """
+        return self.not_held.suggest_correction()

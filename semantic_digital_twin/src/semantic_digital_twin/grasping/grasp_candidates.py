@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import numpy as np
 from typing_extensions import TYPE_CHECKING
 
 from semantic_digital_twin.exceptions import ObjectHasNoWidthWithoutCollision
@@ -14,7 +13,7 @@ from krrood_spatial_math.exceptions import (
     MissingReferenceFrameError,
     ReferenceFrameMismatchError,
 )
-from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types import Line3Dimensional, Pose3Dimensional
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
@@ -76,10 +75,8 @@ class GraspCandidate:
     @property
     def width_along_closing_axis(self) -> float:
         """
-        How wide the object stands along the axis the fingers close along, in metres.
-
-        Read as the width of the object's bounding box seen along that axis, which is
-        the object's own width wherever the grasp lies square to the box.
+        How wide the object is where the fingers close on it, in metres, see
+        :meth:`.ShapeCollection.width_along_line`.
 
         :raises ObjectHasNoWidthWithoutCollision: If the object carries no collision
             geometry.
@@ -87,21 +84,12 @@ class GraspCandidate:
         body = self.graspable.root
         if not body.has_collision():
             raise ObjectHasNoWidthWithoutCollision(object_name=body.name)
-        bounding_box = body.collision.bounding_box_collection_in_frame(
-            reference_frame=body
-        ).bounding_box()
-        extents = np.array(
-            [
-                interval.upper - interval.lower
-                for interval in (
-                    bounding_box.x_interval,
-                    bounding_box.y_interval,
-                    bounding_box.z_interval,
-                )
-            ]
+        return body.collision.width_along_line(
+            line=Line3Dimensional(
+                point=self.grasp_pose.position,
+                direction=self.grasp_pose.rotation_matrix.y_vector(),
+            )
         )
-        closing_direction = self.grasp_pose.to_np()[:3, 1]
-        return float(np.abs(closing_direction) @ extents)
 
     @property
     def world_T_grasp(self) -> Pose3Dimensional:

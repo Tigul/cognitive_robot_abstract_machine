@@ -69,6 +69,17 @@ def test_a_box_gives_its_coordinates_as_bounds_that_clip_segments(box):
     assert isinstance(box.to_array_bounds(), CoordinateBounds)
 
 
+def test_the_enclosing_radius_reaches_the_corner_farthest_from_the_origin():
+    """
+    The farthest corner takes the larger magnitude on every axis, whichever side it is
+    on.
+    """
+    bounds = CoordinateBounds(
+        lower=np.array([-1.0, -2.0, 0.0]), upper=np.array([0.5, 1.0, 3.0])
+    )
+    assert bounds.enclosing_radius == pytest.approx(np.sqrt(1.0 + 4.0 + 9.0))
+
+
 # %% clipping a segment
 
 
