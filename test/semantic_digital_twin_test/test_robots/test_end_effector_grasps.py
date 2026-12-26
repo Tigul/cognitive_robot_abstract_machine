@@ -645,6 +645,27 @@ def test_the_separation_expression_follows_the_fingers_as_they_move(
     }
 
 
+def test_the_grasp_point_expression_follows_the_fingers_as_they_move(
+    pr2_gripper,
+) -> None:
+    """
+    One expression of where the tips meet, built once, reads the point in whichever
+    state the gripper is moved to afterwards.
+    """
+    world = pr2_gripper._world
+    grasp_point = pr2_gripper.fingertips.tool_P_grasp_expression
+    with world.reset_state_context():
+        for state_type in (GripperState.OPEN, GripperState.CLOSE):
+            pr2_gripper.get_joint_state_by_type(state_type=state_type).apply_to(
+                world=world
+            )
+            np.testing.assert_allclose(
+                grasp_point.evaluate(),
+                pr2_gripper.fingertips.tool_P_grasp.to_np(),
+                atol=0.001,
+            )
+
+
 def test_a_gripper_stands_as_wide_in_a_state_as_its_fingertips_do_there(
     pr2_gripper,
 ) -> None:

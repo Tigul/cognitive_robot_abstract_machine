@@ -13,7 +13,6 @@ from coraplex.plans.contracts import (
     BecomesFalse,
     BecomesTrue,
     Contract,
-    FactStaysTrue,
     HasContract,
 )
 from coraplex.robot_plans.actions.base import SequentialAction
@@ -164,7 +163,12 @@ class PlaceAction(
         :return: `step`, failing once :attr:`arm` is seen to no longer hold
             :attr:`graspable`.
         """
-        return Parallel(nodes=[step, FactStaysTrue(fact=self._holding_the_object)])
+        return Parallel(
+            nodes=[
+                step,
+                self._holding_the_object.create_watcher(context=self.context),
+            ]
+        )
 
     @property
     def _holding_the_object(self) -> Holding:

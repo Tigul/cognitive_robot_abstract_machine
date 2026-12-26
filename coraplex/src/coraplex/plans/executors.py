@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 
 from rclpy.node import Node
@@ -32,7 +32,13 @@ from coraplex.plans.failures import (
 from coraplex.plans.plan_transformation import PlanRewriting, PlanTransformation
 from coraplex.plans.underspecified import UnderspecifiedChildChooser
 from coraplex.robot_plans.actions.base import Action
-from coraplex.facts.holding import ContactOnEveryFinger, FingertipsAtBodyWidth
+from coraplex.facts.holding import (
+    ContactOnEveryFinger,
+    FingertipsAtBodyWidth,
+    Holding,
+)
+from coraplex.plans.contracts import ContractChecking
+from coraplex.robot_plans.actions.core.pick_up import GraspingAction
 from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
@@ -377,7 +383,7 @@ class PlanExecutor(Executor, ABC):
             )
         except ObjectNotHeldError as not_held:
             return PlanOutcome.failed_by(
-                failure=ObjectNotHeld(not_held=not_held), cause=not_held
+                failure=self._lost_hold(not_held=not_held), cause=not_held
             )
         except InfeasibleException as infeasibility:
             return PlanOutcome.failed_by(
@@ -387,6 +393,33 @@ class PlanExecutor(Executor, ABC):
         except PlanFailure as failure:
             return PlanOutcome(failure=failure)
         return PlanOutcome(failure=self._failure_of_plan())
+
+    def _lost_hold(self, *, not_held: ObjectNotHeldError) -> ObjectNotHeld:
+        """
+        Also records the loss in the history of the context's
+        :class:`~coraplex.plans.contracts.ContractChecking`, if it has one.
+
+        :param not_held: What the motion reported, naming a copy of its monitor where
+            another process ticked it.
+        :return: The failure of the plan, naming the monitor in this statechart.
+        :raises ObjectNotHeldError: If the monitor watches no grasp of the plan.
+        """
+        monitor = self.statechart.get_node_by_id(
+            node_id=not_held.still_grasping._node_id
+        )
+        grasp = GraspingAction.enclosing_action_of(node=monitor.closing_step)
+        if grasp is None:
+            raise not_held
+        holding = Holding(
+            end_effector=monitor.two_finger_gripper,
+            body=grasp.grasp_candidate.graspable.root,
+        )
+        checking = self.context.get_extension(extension_type=ContractChecking)
+        if checking is not None:
+            checking.history.record_loss(fact=holding, tick=self.context.tick_count)
+        return ObjectNotHeld(
+            fact=holding, not_held=replace(not_held, still_grasping=monitor)
+        )
 
     @abstractmethod
     def _run(self) -> None:

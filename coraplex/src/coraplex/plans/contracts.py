@@ -423,6 +423,16 @@ class FactHistory:
             self.timelines[fact] = FactTimeline(fact=fact)
         return self.timelines[fact]
 
+    def record_loss(self, *, fact: Fact, tick: int) -> None:
+        """
+        Records that `fact` was seen false without an action that explains it.
+
+        :param tick: The tick of the statechart it was seen at.
+        """
+        self.track(fact=fact).record(
+            change=TruthChange(is_true=False, tick=tick, cause=None)
+        )
+
 
 # %% checking contracts while a plan runs
 
@@ -540,11 +550,7 @@ class FactWatcher(CoraplexTickedNode, FailsOnObservingFalse, EndedByOwner, ABC):
             return
         checking = self.context.get_extension(extension_type=ContractChecking)
         if checking is not None:
-            checking.history.track(fact=self.fact).record(
-                change=TruthChange(
-                    is_true=False, tick=self.context.tick_count, cause=None
-                )
-            )
+            checking.history.record_loss(fact=self.fact, tick=self.context.tick_count)
         raise FactBecameFalse(fact=self.fact)
 
 

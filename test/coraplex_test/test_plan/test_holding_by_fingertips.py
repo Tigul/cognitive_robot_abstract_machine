@@ -21,8 +21,16 @@ from coraplex.robot_plans.actions.core.robot_body import (
 )
 from coraplex.robot_plans.plan_transformations import CloseFingersToObjectWidth
 from cramph.composites import Sequence
+from cramph.context import StatechartContext
 from cramph.data_types import ObservationStateValue
+from cramph.executor import StatechartExecutor
+from cramph.monitors import CountTicks
+from cramph.node import EndStatechart
+from cramph.statechart import Statechart
 from giskardpy.motion_statechart.monitors.grasp_monitors import SeparationThresholds
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 
 from ...plan_running import run_plan, simulated_executor
@@ -178,6 +186,69 @@ def test_fingertips_at_the_width_of_the_milk_far_from_it_do_not_hold_it(
     holding = Holding(end_effector=gripper, body=milk.root)
 
     assert observation_of(holding=holding, world=world) == ObservationStateValue.FALSE
+
+
+def test_fingertips_at_the_width_of_the_milk_beside_it_do_not_hold_it(
+    pr2_apartment_context,
+):
+    """
+    A gripper standing as wide as the milk holds it only with the milk between its
+    fingertips, not with the milk just next to them.
+    """
+    holding, world = holding_after_setting_the_fingers_to(
+        context=pr2_apartment_context, width_beyond_the_milk=0.0
+    )
+    milk = holding.body
+    milk.parent_connection.origin = (
+        milk.parent_connection.origin
+        @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=-0.15)
+    )
+
+    assert holding.build_body_in_reach(world=world).evaluate() == [
+        ObservationStateValue.UNKNOWN
+    ]
+    assert observation_of(holding=holding, world=world) == ObservationStateValue.FALSE
+
+
+def test_the_watcher_measures_the_milk_between_the_fingertips_when_it_starts(
+    pr2_apartment_context,
+):
+    """
+    The gripper reaches the milk only after the statechart was compiled, so the width
+    between its fingertips is not known before then.
+    """
+    holding, world = holding_after_setting_the_fingers_to(
+        context=pr2_apartment_context, width_beyond_the_milk=0.0
+    )
+    milk_connection = holding.body.parent_connection
+    parent_T_milk_in_the_gripper = milk_connection.origin
+    statechart = Statechart(
+        context=StatechartContext.with_extensions(
+            world=world, extensions=[FingertipsAtBodyWidth()]
+        )
+    )
+    one_tick, five_ticks = CountTicks(ticks=1), CountTicks(ticks=5)
+    watcher = holding.create_watcher(context=statechart.context)
+    statechart.add_nodes(
+        nodes=[
+            one_tick,
+            watcher,
+            five_ticks,
+            EndStatechart.when_true(node=five_ticks),
+        ]
+    )
+    watcher.start_condition = one_tick.observes_true
+    milk_connection.origin = (
+        parent_T_milk_in_the_gripper
+        @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=-0.3, yaw=0.7)
+    )
+    executor = StatechartExecutor(context=statechart.context)
+    executor.compile(statechart=statechart)
+    milk_connection.origin = parent_T_milk_in_the_gripper
+
+    executor.tick_until_end(timeout=100)
+
+    assert watcher.observation_state == ObservationStateValue.TRUE
 
 
 # %% the executors that judge by the fingertips

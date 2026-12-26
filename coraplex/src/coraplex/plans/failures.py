@@ -72,31 +72,6 @@ class MotionMadeNoProgress(PlanFailure):
 
 
 @dataclass(kw_only=True)
-class ObjectNotHeld(PlanFailure):
-    """
-    Raised when a gripper's fingers do not hold the object they closed on: they missed
-    it or it slipped out.
-    """
-
-    not_held: ObjectNotHeldError
-    """
-    What the motion reported: the monitor of the grasp and where the fingertips stood.
-    """
-
-    def error_message(self) -> str:
-        """
-        :return: The message of :attr:`not_held`.
-        """
-        return self.not_held.error_message()
-
-    def suggest_correction(self) -> str:
-        """
-        :return: The correction :attr:`not_held` suggests.
-        """
-        return self.not_held.suggest_correction()
-
-
-@dataclass(kw_only=True)
 class MotionExceededSimulationTimeLimit(PlanFailure):
     """
     Raised when a simulated plan ran for longer than the actions it started are allowed
@@ -432,3 +407,29 @@ class FactBecameFalse(PlanFailure):
             "Bring the fact about again, such as by picking up an object that slipped "
             "out of the gripper, and retry the action."
         )
+
+
+@dataclass(kw_only=True)
+class ObjectNotHeld(FactBecameFalse):
+    """
+    Raised when a gripper's fingers do not hold the object they closed on, so the
+    :class:`~coraplex.facts.holding.Holding` of it became false: they missed it or it
+    slipped out.
+    """
+
+    not_held: ObjectNotHeldError
+    """
+    What the motion reported: the monitor of the grasp and where the fingertips stood.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: The message of :attr:`not_held`.
+        """
+        return self.not_held.error_message()
+
+    def suggest_correction(self) -> str:
+        """
+        :return: The correction :attr:`not_held` suggests.
+        """
+        return self.not_held.suggest_correction()

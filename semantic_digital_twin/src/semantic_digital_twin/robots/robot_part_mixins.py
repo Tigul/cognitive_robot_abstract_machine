@@ -209,6 +209,23 @@ class Fingertips:
         thumb, finger = (self._bounding_box(tip=tip).center for tip in self.both)
         return thumb.midpoint(other=finger)
 
+    @property
+    def tool_P_grasp_expression(self) -> Point3Dimensional:
+        """
+        :attr:`tool_P_grasp` as an expression of the degrees of freedom between the tips
+        and :attr:`tool_frame`, which reads it in whatever state they stand.
+        """
+        thumb, finger = (
+            self._world.compose_forward_kinematics_expression(
+                root=self.tool_frame, tip=tip
+            )
+            @ tip.collision.bounding_box_collection_in_frame(reference_frame=tip)
+            .bounding_box()
+            .center
+            for tip in self.both
+        )
+        return thumb.midpoint(other=finger)
+
     # %% how wide they stand
 
     @property
