@@ -6,7 +6,6 @@ stores: a carton lifted at some speed, whose mass follows from its size and dens
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
 
 from krrood.class_diagrams.class_diagram import ClassDiagram
 from krrood.entity_query_language.factories import variable
@@ -76,17 +75,6 @@ class CartonLift:
     """
 
 
-class CartonLiftOutcome(StrEnum):
-    """
-    The outcomes of lifting a carton.
-    """
-
-    CARTON_STAYED_HELD = "carton_stayed_held"
-    """
-    The carton was still held once the lift ended.
-    """
-
-
 @dataclass(kw_only=True)
 class CartonHeld:
     """
@@ -114,6 +102,6 @@ class CartonLiftWithKnownCauses(CartonLift):
             CausalRelation.between(
                 class_diagram=ClassDiagram(classes=[cls, Carton]),
                 cause=variable(cls, []).carton.mass,
-                effect=CartonLiftOutcome.CARTON_STAYED_HELD,
+                effect=CartonHeld,
             )
         ]
